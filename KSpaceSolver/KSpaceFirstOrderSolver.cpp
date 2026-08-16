@@ -154,6 +154,88 @@ KSpaceFirstOrderSolver::ComputeMainLoopImp KSpaceFirstOrderSolver::sComputeMainL
                    &KSpaceFirstOrderSolver::computeMainLoop<SD::k2D, false, false, false, false>}
 };
 
+/**
+ * Initialization of the single-time-step dispatch table used by KWaveSession. Same keys
+ * and the same alpha-flag remap as sComputeMainLoopImp above.
+ */
+KSpaceFirstOrderSolver::ComputeMainLoopImp KSpaceFirstOrderSolver::sComputeTimeStepImp
+{
+  //  3D cases          SD  rho0   bOnA   c0     alpha
+  {std::make_tuple(SD::k3D, true,  true,  true,  true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, true,  true,  true , true >},
+  {std::make_tuple(SD::k3D, true,  true,  true,  false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, true,  true,  true , false>},
+  {std::make_tuple(SD::k3D, true,  true,  false, true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, true,  true,  false, false>},
+  {std::make_tuple(SD::k3D, true,  true,  false, false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, true,  true,  false, false>},
+
+  {std::make_tuple(SD::k3D, true,  false, true,  true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, true,  false, true , true >},
+  {std::make_tuple(SD::k3D, true,  false, true,  false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, true,  false, true , false>},
+  {std::make_tuple(SD::k3D, true,  false, false, true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, true,  false, false, false>},
+  {std::make_tuple(SD::k3D, true,  false, false, false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, true,  false, false, false>},
+
+  {std::make_tuple(SD::k3D, false, true,  true,  true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, false, true,  true,  true >},
+  {std::make_tuple(SD::k3D, false, true,  true,  false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, false, true,  true,  false>},
+  {std::make_tuple(SD::k3D, false, true,  false, true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, false, true,  false, false>},
+  {std::make_tuple(SD::k3D, false, true,  false, false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, false, true,  false, false>},
+
+  {std::make_tuple(SD::k3D, false, false, true,  true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, false, false, true , true >},
+  {std::make_tuple(SD::k3D, false, false, true,  false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, false, false, true , false>},
+  {std::make_tuple(SD::k3D, false, false, false, true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, false, false, false, false>},
+  {std::make_tuple(SD::k3D, false, false, false, false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k3D, false, false, false, false>},
+
+
+  //  2D cases          SD  rho0   bOnA   c0     alpha
+  {std::make_tuple(SD::k2D, true,  true,  true,  true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, true,  true,  true,  true >},
+  {std::make_tuple(SD::k2D, true,  true,  true,  false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, true,  true,  true,  false>},
+  {std::make_tuple(SD::k2D, true,  true,  false, true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, true,  true,  false, false>},
+  {std::make_tuple(SD::k2D, true,  true,  false, false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, true,  true,  false, false>},
+
+  {std::make_tuple(SD::k2D, true,  false, true,  true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, true,  false, true,  true >},
+  {std::make_tuple(SD::k2D, true,  false, true,  false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, true,  false, true,  false>},
+  {std::make_tuple(SD::k2D, true,  false, false, true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, true,  false, false, false>},
+  {std::make_tuple(SD::k2D, true,  false, false, false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, true,  false, false, false>},
+
+  {std::make_tuple(SD::k2D, false, true,  true,  true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, false, true,  true,  true >},
+  {std::make_tuple(SD::k2D, false, true,  true,  false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, false, true,  true,  false>},
+  {std::make_tuple(SD::k2D, false, true,  false, true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, false, true,  false, false>},
+  {std::make_tuple(SD::k2D, false, true,  false, false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, false, true,  false, false>},
+
+  {std::make_tuple(SD::k2D, false, false, true,  true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, false, false, true,  true >},
+  {std::make_tuple(SD::k2D, false, false, true,  false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, false, false, true,  false>},
+  {std::make_tuple(SD::k2D, false, false, false, true ),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, false, false, false, false>},
+  {std::make_tuple(SD::k2D, false, false, false, false),
+                   &KSpaceFirstOrderSolver::computeTimeStep<SD::k2D, false, false, false, false>}
+};
+
 //--------------------------------------------------------------------------------------------------------------------//
 //------------------------------------------------- Public methods ---------------------------------------------------//
 //--------------------------------------------------------------------------------------------------------------------//
@@ -181,13 +263,24 @@ KSpaceFirstOrderSolver::KSpaceFirstOrderSolver()
  */
 KSpaceFirstOrderSolver::~KSpaceFirstOrderSolver()
 {
-  // Delete FFT plans and related data
-  FftComplexMatrix::destroyAllPlansAndStaticData();
-  OutputStreamsMetalKernels::destroyCachedPipelines();
+  // Delete FFT plans and related data. Library sessions preserve them across same-shape
+  // simulations (KWaveSession manages their lifetime instead).
+  if (!sPreserveStaticGpuState)
+  {
+    FftComplexMatrix::destroyAllPlansAndStaticData();
+    OutputStreamsMetalKernels::destroyCachedPipelines();
+  }
 
   // Free memory
   freeMemory();
 }// end of ~KSpaceFirstOrderSolver
+
+/// Preserve FFT plans and sampling pipelines across solver instances (library embeddings).
+bool KSpaceFirstOrderSolver::sPreserveStaticGpuState = false;
+
+// Guaranteed instantiations for KWaveSession (which sees only the declarations).
+template void KSpaceFirstOrderSolver::preProcessing<Parameters::SimulationDimension::k2D>();
+template void KSpaceFirstOrderSolver::preProcessing<Parameters::SimulationDimension::k3D>();
 //----------------------------------------------------------------------------------------------------------------------
 
 /**
@@ -932,8 +1025,6 @@ template<SD   simulationDimension,
          bool alphaCoefScalarFlag>
 void KSpaceFirstOrderSolver::computeMainLoop()
 {
-  SolverMetalKernels& SolverKernels = *mSolverKernels;
-
   mActPercent = 0;
   // Set the actual progress percentage to correspond the time index after recovery
   if (mParameters.getTimeIndex() > 0)
@@ -950,76 +1041,15 @@ void KSpaceFirstOrderSolver::computeMainLoop()
   // table in case a checkpoint restore recreated any matrices.
   mMetalMatrixContainer.update(mMatrixContainer);
 
-  MetalComputeContext& computeContext = mParameters.getMetalParameters().getComputeContext();
-
   mIterationTime.start();
 
   // Execute main loop
   while ((mParameters.getTimeIndex() < mParameters.getNt()) &&
          (!mParameters.isTimeToCheckpoint(mTotalTime)))
   {
-    // Drain autoreleased Metal objects every iteration.
-    ScopedAutoreleasePool autoreleasePool;
-
-    const size_t timeIndex = mParameters.getTimeIndex();
-
-    // Compute velocity
-    computeVelocity<simulationDimension, rho0ScalarFlag>();
-
-    // Add in the velocity source term
-    addVelocitySource();
-
-    // Add in the transducer source term (t = t1) to ux
-    if (mParameters.getTransducerSourceFlag() > timeIndex)
-    {
-      SolverKernels.addTransducerSource(mMatrixContainer);
-    }
-
-    // Compute gradient of velocity
-    computeVelocityGradient<simulationDimension>();
-
-    // Compute density
-    if (mParameters.getNonLinearFlag())
-    {
-      SolverKernels.computeDensityNonlinear();
-    }
-    else
-    {
-      SolverKernels.computeDensityLinear();
-    }
-
-    // Add in the source pressure term
-    addPressureSource<simulationDimension>();
-
-    if (mParameters.getNonLinearFlag())
-    {
-      computePressureNonlinear<simulationDimension,
-                               rho0ScalarFlag,
-                               bOnAScalarFlag,
-                               c0ScalarFlag,
-                               alphaCoefScalarFlag>();
-    }
-    else
-    {
-      computePressureLinear<simulationDimension, rho0ScalarFlag, bOnAScalarFlag, c0ScalarFlag, alphaCoefScalarFlag>();
-    }
-
-    // Calculate initial pressure
-    if ((timeIndex == 0) && (mParameters.getInitialPressureSourceFlag() == 1))
-    {
-      addInitialPressureSource<simulationDimension, rho0ScalarFlag, bOnAScalarFlag, c0ScalarFlag>();
-    }
-
-    storeSensorData();
-
-    // Commit this time step's command buffer and wait for the GPU to finish it.
-    // (Simple serial mode; the 1-deep pipelined mode lands with the performance milestone.)
-    computeContext.commitAndWait();
+    computeTimeStep<simulationDimension, rho0ScalarFlag, bOnAScalarFlag, c0ScalarFlag, alphaCoefScalarFlag>();
 
     printStatistics();
-
-    mParameters.incrementTimeIndex();
-    mIsTimestepRightAfterRestore = false;
   }// Time loop
 
   // Since disk operations are one step delayed, we have to do the last one here.
@@ -1029,6 +1059,84 @@ void KSpaceFirstOrderSolver::computeMainLoop()
     mOutputStreamContainer.flushRawStreams();
   }
 }// end of computeMainLoop
+//----------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Advance the simulation by exactly one time step (the body of the main loop, also used by
+ * KWaveSession for interactive stepping).
+ */
+template<SD   simulationDimension,
+         bool rho0ScalarFlag,
+         bool bOnAScalarFlag,
+         bool c0ScalarFlag,
+         bool alphaCoefScalarFlag>
+void KSpaceFirstOrderSolver::computeTimeStep()
+{
+  SolverMetalKernels& SolverKernels = *mSolverKernels;
+
+  MetalComputeContext& computeContext = mParameters.getMetalParameters().getComputeContext();
+
+  // Drain autoreleased Metal objects every iteration.
+  ScopedAutoreleasePool autoreleasePool;
+
+  const size_t timeIndex = mParameters.getTimeIndex();
+
+  // Compute velocity
+  computeVelocity<simulationDimension, rho0ScalarFlag>();
+
+  // Add in the velocity source term
+  addVelocitySource();
+
+  // Add in the transducer source term (t = t1) to ux
+  if (mParameters.getTransducerSourceFlag() > timeIndex)
+  {
+    SolverKernels.addTransducerSource(mMatrixContainer);
+  }
+
+  // Compute gradient of velocity
+  computeVelocityGradient<simulationDimension>();
+
+  // Compute density
+  if (mParameters.getNonLinearFlag())
+  {
+    SolverKernels.computeDensityNonlinear();
+  }
+  else
+  {
+    SolverKernels.computeDensityLinear();
+  }
+
+  // Add in the source pressure term
+  addPressureSource<simulationDimension>();
+
+  if (mParameters.getNonLinearFlag())
+  {
+    computePressureNonlinear<simulationDimension,
+                             rho0ScalarFlag,
+                             bOnAScalarFlag,
+                             c0ScalarFlag,
+                             alphaCoefScalarFlag>();
+  }
+  else
+  {
+    computePressureLinear<simulationDimension, rho0ScalarFlag, bOnAScalarFlag, c0ScalarFlag, alphaCoefScalarFlag>();
+  }
+
+  // Calculate initial pressure
+  if ((timeIndex == 0) && (mParameters.getInitialPressureSourceFlag() == 1))
+  {
+    addInitialPressureSource<simulationDimension, rho0ScalarFlag, bOnAScalarFlag, c0ScalarFlag>();
+  }
+
+  storeSensorData();
+
+  // Commit this time step's command buffer and wait for the GPU to finish it.
+  // (Simple serial mode; the 1-deep pipelined mode lands with the performance milestone.)
+  computeContext.commitAndWait();
+
+  mParameters.incrementTimeIndex();
+  mIsTimestepRightAfterRestore = false;
+}// end of computeTimeStep
 //----------------------------------------------------------------------------------------------------------------------
 
 /**

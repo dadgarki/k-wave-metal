@@ -41,6 +41,9 @@
 #include <Hdf5/Hdf5File.h>
 #include <Hdf5/Hdf5FileHeader.h>
 
+// In-memory simulation setup for library embeddings (KWaveCore/SimulationDescription.h).
+struct SimulationDescription;
+
 /**
  * @class   Parameters
  * @brief   Class storing all parameters of the simulation.
@@ -261,6 +264,24 @@ class Parameters
      * @warning The file is opened in this routine and left open for further use.
      */
     void readScalarsFromInputFile();
+
+    /**
+     * @brief   Initialize all simulation scalars from an in-memory description (library
+     *          embeddings; no input file, no command line).
+     * @details Fills the same members readScalarsFromInputFile fills. Output flags stay at
+     *          their defaults (no output streams). Call resetSimulationState() first when
+     *          reusing the singleton for a new simulation.
+     * @param   [in] description      - The simulation description.
+     * @throw   std::invalid_argument - If the description is inconsistent.
+     */
+    void initFromDescription(const SimulationDescription& description);
+
+    /**
+     * @brief   Reset all per-simulation scalar state to constructor defaults.
+     * @details Leaves the Metal runtime (device, queue, library) untouched so pipelines and
+     *          the shader library are reused across simulations in one process.
+     */
+    void resetSimulationState();
     /**
      * @brief   Write scalar values into the output HDF5 file.
      * @throw   ios:failure - If the output file is closed.

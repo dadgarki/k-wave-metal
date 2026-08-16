@@ -169,6 +169,19 @@ class KSpaceFirstOrderSolver
              bool                            c0ScalarFlag,
              bool                            alphaCoefScalarFlag>
     void computeMainLoop();
+
+    /**
+     * @brief  Advance the simulation by exactly one time step (the body of the main loop).
+     * @details Also invoked through sComputeTimeStepImp by KWaveSession for interactive
+     *          stepping in library embeddings.
+     */
+    template<Parameters::SimulationDimension simulationDimension,
+             bool                            rho0ScalarFlag,
+             bool                            bOnAScalarFlag,
+             bool                            c0ScalarFlag,
+             bool                            alphaCoefScalarFlag>
+    void computeTimeStep();
+
     /// Post processing and closing the output streams.
     void postProcessing();
 
@@ -558,6 +571,9 @@ class KSpaceFirstOrderSolver
     }
 
   private:
+    /// Library embedding drives the solver directly (KWaveCore/KWaveSession.cpp).
+    friend class KWaveSession;
+
     /// Pointer to computeMainLoop method.
     using ComputeMainLoopFnc = std::function<void(KSpaceFirstOrderSolver&)>;
     /**
@@ -571,6 +587,10 @@ class KSpaceFirstOrderSolver
 
     /// Map with different implementations of ComputeMainLoop.
     static ComputeMainLoopImp sComputeMainLoopImp;
+    /// Map with single-time-step implementations (same key and remap rules), for sessions.
+    static ComputeMainLoopImp sComputeTimeStepImp;
+    /// Preserve FFT plans and sampling pipelines across solver instances (set by sessions).
+    static bool sPreserveStaticGpuState;
 
     /// Matrix container with all the matrix classes.
     MatrixContainer       mMatrixContainer;

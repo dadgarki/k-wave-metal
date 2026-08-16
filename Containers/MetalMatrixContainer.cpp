@@ -41,7 +41,16 @@ static_assert(size_t(MatrixId::kKappa)             == size_t(MI::kKappa) &&
 
 MetalMatrixContainer::~MetalMatrixContainer()
 {
-  if (mContextBuffer) mContextBuffer->release();
+  // Detach from the (longer-lived) compute context: the encoder bootstrap captured `this`
+  // and the kernel-context buffer is about to be released.
+  if (mContextBuffer)
+  {
+    MetalComputeContext& context = Parameters::getInstance().getMetalParameters().getComputeContext();
+    context.setEncoderBootstrap(nullptr);
+    context.setKernelContextBuffer(nullptr);
+
+    mContextBuffer->release();
+  }
 }// end of ~MetalMatrixContainer
 //----------------------------------------------------------------------------------------------------------------------
 

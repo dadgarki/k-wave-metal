@@ -35,10 +35,12 @@
 
 #include <sys/sysctl.h>
 
+#include <algorithm>
 #include <exception>
 #include <stdexcept>
 #include <limits>
 
+#include <KWaveCore/SimulationDescription.h>
 #include <Parameters/Parameters.h>
 #include <Parameters/MetalParameters.h>
 #include <Logger/Logger.h>
@@ -134,12 +136,11 @@ Parameters* Parameters::sPrametersInstance = nullptr;
  */
 Parameters::~Parameters()
 {
+  // Just clear the singleton bookkeeping. The previous upstream code deleted
+  // sPrametersInstance from inside this destructor, which recurses infinitely as soon as
+  // anybody actually destroys the singleton.
   sParametersInstanceFlag = false;
-  if (sPrametersInstance)
-  {
-    delete sPrametersInstance;
-  }
-  sPrametersInstance = nullptr;
+  sPrametersInstance      = nullptr;
 };
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -204,6 +205,187 @@ void Parameters::init(int argc, char** argv)
   Logger::log(Logger::LogLevel::kFull, kOutFmtFileVersion, getFileHeader().getFileVersionName().c_str());
 
 }// end of init
+//----------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Reset all per-simulation scalar state to constructor defaults; the Metal runtime and
+ * command-line output flags are left untouched.
+ */
+void Parameters::resetSimulationState()
+{
+  mFullDimensionSizes    = DimensionSizes(0, 0, 0);
+  mReducedDimensionSizes = DimensionSizes(0, 0, 0);
+  mAxisymmetricFlag      = false;
+
+  mNt                    = 0;
+  mTimeIndex             = 0;
+  mTimeStepsToCheckpoint = std::numeric_limits<size_t>::max();
+
+  mDt = 0.0f; mDx = 0.0f; mDy = 0.0f; mDz = 0.0f;
+
+  mCRef = 0.0f;
+  mC0ScalarFlag   = false; mC0Scalar   = 0.0f;
+  mRho0ScalarFlag = false; mRho0Scalar = 0.0f;
+  mRho0SgxScalar  = 0.0f;  mRho0SgyScalar = 0.0f; mRho0SgzScalar = 0.0f;
+
+  mNonUniformGridFlag = 0;
+  mAbsorbingFlag      = AbsorptionType::kLossless;
+  mNonLinearFlag      = 0;
+
+  mAlphaCoeffScalarFlag = false; mAlphaCoeffScalar = 0.0f; mAlphaPower = 0.0f;
+  mAbsorbEtaScalar      = 0.0f;  mAbsorbTauScalar  = 0.0f;
+  mBOnAScalarFlag       = false; mBOnAScalar       = 0.0f;
+
+  mPmlXSize  = 0;    mPmlYSize  = 0;    mPmlZSize  = 0;
+  mPmlXAlpha = 0.0f; mPmlYAlpha = 0.0f; mPmlZAlpha = 0.0f;
+
+  mPressureSourceFlag        = 0;
+  mInitialPressureSourceFlag = 0;
+  mTransducerSourceFlag      = 0;
+  mVelocityXSourceFlag       = 0;
+  mVelocityYSourceFlag       = 0;
+  mVelocityZSourceFlag       = 0;
+
+  mPressureSourceIndexSize   = 0;
+  mTransducerSourceInputSize = 0;
+  mVelocitySourceIndexSize   = 0;
+
+  mPressureSourceMode = SourceMode::kDirichlet; mPressureSourceMany = 0;
+  mVelocitySourceMode = SourceMode::kDirichlet; mVelocitySourceMany = 0;
+
+  mSensorMaskType        = SensorMaskType::kIndex;
+  mSensorMaskIndexSize   = 0;
+  mSensorMaskCornersSize = 0;
+}// end of resetSimulationState
+//----------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Initialize all simulation scalars from an in-memory description.
+ */
+void Parameters::initFromDescription(const SimulationDescription& d)
+{
+  if (d.nx < 2 || d.ny < 2 || d.nz < 1)
+  {
+    throw std::invalid_argument("SimulationDescription: grid dimensions must be at least 2x2(x1).");
+  }
+  if (d.dt <= 0.0f || d.dx <= 0.0f || d.dy <= 0.0f || (d.is3D() && d.dz <= 0.0f))
+  {
+    throw std::invalid_argument("SimulationDescription: dt and grid spacings must be positive.");
+  }
+  if (d.nt == 0)
+  {
+    throw std::invalid_argument("SimulationDescription: nt must be positive.");
+  }
+
+  const size_t nElements = d.nElements();
+  auto checkField = [nElements](const std::vector<float>& field, const char* name)
+  {
+    if (!field.empty() && field.size() != nElements)
+    {
+      throw std::invalid_argument(std::string("SimulationDescription: ") + name +
+                                  " must have nx*ny*nz elements or be empty.");
+    }
+  };
+  checkField(d.c0, "c0");
+  checkField(d.rho0, "rho0");
+  checkField(d.bOnA, "bOnA");
+  checkField(d.alphaCoeff, "alphaCoeff");
+  checkField(d.p0, "p0");
+
+  if (!d.rho0.empty() &&
+      (d.rho0Sgx.size() != nElements || d.rho0Sgy.size() != nElements ||
+       (d.is3D() && d.rho0Sgz.size() != nElements)))
+  {
+    throw std::invalid_argument("SimulationDescription: heterogeneous rho0 requires the "
+                                "staggered variants rho0Sgx/Sgy(/Sgz).");
+  }
+
+  mFullDimensionSizes    = DimensionSizes(d.nx, d.ny, d.nz);
+  mReducedDimensionSizes = DimensionSizes(d.nx / 2 + 1, d.ny, d.nz);
+  mAxisymmetricFlag      = false;
+
+  mNt = d.nt;
+  mTimeIndex = 0;
+  mDt = d.dt;  mDx = d.dx;  mDy = d.dy;  mDz = (d.is3D()) ? d.dz : 0.0f;
+
+  // Reference sound speed: explicit, or the maximum sound speed in the medium.
+  if (d.cRef > 0.0f)
+  {
+    mCRef = d.cRef;
+  }
+  else if (d.c0.empty())
+  {
+    mCRef = d.c0Scalar;
+  }
+  else
+  {
+    mCRef = *std::max_element(d.c0.begin(), d.c0.end());
+  }
+
+  mC0ScalarFlag = d.c0.empty();
+  mC0Scalar     = (mC0ScalarFlag) ? d.c0Scalar : 0.0f;
+
+  mRho0ScalarFlag = d.rho0.empty();
+  mRho0Scalar     = (mRho0ScalarFlag) ? d.rho0Scalar : 0.0f;
+  mRho0SgxScalar  = (mRho0ScalarFlag) ? d.rho0Scalar : 0.0f;
+  mRho0SgyScalar  = (mRho0ScalarFlag) ? d.rho0Scalar : 0.0f;
+  mRho0SgzScalar  = (mRho0ScalarFlag) ? d.rho0Scalar : 0.0f;
+
+  mNonUniformGridFlag = 0;
+
+  mNonLinearFlag  = d.isNonlinear() ? 1 : 0;
+  mBOnAScalarFlag = d.bOnA.empty();
+  mBOnAScalar     = (mBOnAScalarFlag) ? d.bOnAScalar : 0.0f;
+
+  if (d.absorbing > 2)
+  {
+    throw std::invalid_argument("SimulationDescription: absorbing must be 0, 1 or 2.");
+  }
+  mAbsorbingFlag = static_cast<AbsorptionType>(d.absorbing);
+  if (mAbsorbingFlag != AbsorptionType::kLossless)
+  {
+    if (d.alphaPower == 1.0f)
+    {
+      throw std::invalid_argument(kErrFmtIllegalAlphaPowerValue);
+    }
+    mAlphaPower           = d.alphaPower;
+    mAlphaCoeffScalarFlag = d.alphaCoeff.empty();
+    mAlphaCoeffScalar     = (mAlphaCoeffScalarFlag) ? d.alphaCoeffScalar : 0.0f;
+  }
+
+  mPmlXSize  = d.pmlXSize;   mPmlYSize  = d.pmlYSize;   mPmlZSize  = (d.is3D()) ? d.pmlZSize : 0;
+  mPmlXAlpha = d.pmlXAlpha;  mPmlYAlpha = d.pmlYAlpha;  mPmlZAlpha = (d.is3D()) ? d.pmlZAlpha : 0.0f;
+
+  // Sources. The per-source "flag" doubles as the number of time steps the source is active.
+  mInitialPressureSourceFlag = (d.p0.empty()) ? 0 : 1;
+  mTransducerSourceFlag      = 0;
+  mTransducerSourceInputSize = 0;
+
+  mPressureSourceFlag      = d.pressureSource.activeSteps();
+  mPressureSourceIndexSize = d.pressureSource.indices.size();
+  mPressureSourceMode      = static_cast<SourceMode>(d.pressureSource.mode);
+  mPressureSourceMany      = (d.pressureSource.many) ? 1 : 0;
+
+  const auto& u = d.velocitySource;
+  auto uComponentSteps = [&u](const std::vector<float>& signal) -> size_t
+  {
+    if (u.indices.empty() || signal.empty()) return 0;
+    return (u.many) ? signal.size() / u.indices.size() : signal.size();
+  };
+  mVelocityXSourceFlag = uComponentSteps(u.signalUx);
+  mVelocityYSourceFlag = uComponentSteps(u.signalUy);
+  mVelocityZSourceFlag = (d.is3D()) ? uComponentSteps(u.signalUz) : 0;
+  mVelocitySourceIndexSize = (mVelocityXSourceFlag + mVelocityYSourceFlag + mVelocityZSourceFlag > 0)
+                               ? u.indices.size() : 0;
+  mVelocitySourceMode = static_cast<SourceMode>(u.mode);
+  mVelocitySourceMany = (u.many) ? 1 : 0;
+
+  // Library sessions read the field directly; keep a minimal 1-point sensor mask so the
+  // matrix machinery stays on its normal code path (no output streams are created).
+  mSensorMaskType        = SensorMaskType::kIndex;
+  mSensorMaskIndexSize   = 1;
+  mSensorMaskCornersSize = 0;
+}// end of initFromDescription
 //----------------------------------------------------------------------------------------------------------------------
 
 /**

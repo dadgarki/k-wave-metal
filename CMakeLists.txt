@@ -75,10 +75,9 @@ add_custom_command(
   COMMENT "Embedding kspaceKernels.metallib")
 set_source_files_properties(${METALLIB_C} PROPERTIES LANGUAGE CXX)
 
-# --------------------------------------------------- Executable -----------------------------------------------------
+# ----------------------------------------------- Core object library ------------------------------------------------
 
-add_executable(kspaceFirstOrder-Metal
-    main.cpp
+add_library(kwave_core OBJECT
     Containers/MatrixContainer.cpp
     Containers/MetalMatrixContainer.cpp
     Containers/OutputStreamContainer.cpp
@@ -86,6 +85,7 @@ add_executable(kspaceFirstOrder-Metal
     Hdf5/Hdf5FileHeader.cpp
     KSpaceSolver/KSpaceFirstOrderSolver.cpp
     KSpaceSolver/SolverMetalKernels.cpp
+    KWaveCore/KWaveSession.cpp
     Logger/Logger.cpp
     MatrixClasses/BaseFloatMatrix.cpp
     MatrixClasses/BaseIndexMatrix.cpp
@@ -104,7 +104,7 @@ add_executable(kspaceFirstOrder-Metal
     Parameters/Parameters.cpp
     ${METALLIB_C})
 
-target_include_directories(kspaceFirstOrder-Metal PRIVATE
+target_include_directories(kwave_core PUBLIC
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/third_party/metal-cpp
     ${CMAKE_SOURCE_DIR}/third_party/VkFFT/vkFFT
@@ -112,22 +112,36 @@ target_include_directories(kspaceFirstOrder-Metal PRIVATE
     ${ZLIB_ROOT}/include)
 
 # Float semantics proven by the darwin CPU port: no fast-math, but allow FMA contraction.
-target_compile_options(kspaceFirstOrder-Metal PRIVATE
+target_compile_options(kwave_core PRIVATE
     -O3 -fno-fast-math -ffp-contract=fast -fno-strict-aliasing -Wall)
 
-target_link_directories(kspaceFirstOrder-Metal PRIVATE
+target_link_directories(kwave_core PUBLIC
     ${HDF5_ROOT}/lib
     ${ZLIB_ROOT}/lib)
 
-target_link_libraries(kspaceFirstOrder-Metal PRIVATE
+target_link_libraries(kwave_core PUBLIC
     "-framework Metal"
     "-framework Foundation"
     "-framework QuartzCore"
     hdf5 hdf5_hl z m)
 
+# --------------------------------------------------- Executables ----------------------------------------------------
+
+add_executable(kspaceFirstOrder-Metal main.cpp)
+target_compile_options(kspaceFirstOrder-Metal PRIVATE
+    -O3 -fno-fast-math -ffp-contract=fast -fno-strict-aliasing -Wall)
+target_link_libraries(kspaceFirstOrder-Metal PRIVATE kwave_core)
 set_target_properties(kspaceFirstOrder-Metal PROPERTIES
     BUILD_RPATH   "${HDF5_ROOT}/lib;${ZLIB_ROOT}/lib"
     INSTALL_RPATH "${HDF5_ROOT}/lib;${ZLIB_ROOT}/lib")
+
+# Session-embedding self test (library path == file path equivalence).
+add_executable(kwave-session-test tests/session/session_test.cpp)
+target_compile_options(kwave-session-test PRIVATE
+    -O3 -fno-fast-math -ffp-contract=fast -fno-strict-aliasing -Wall)
+target_link_libraries(kwave-session-test PRIVATE kwave_core)
+set_target_properties(kwave-session-test PROPERTIES
+    BUILD_RPATH "${HDF5_ROOT}/lib;${ZLIB_ROOT}/lib")
 
 # ------------------------------------------------ FFT backend spike -------------------------------------------------
 # Standalone spike comparing VkFFT-Metal and MPSGraph FFT against an FFTW host reference.
@@ -159,8 +173,8 @@ endif()
 
 # Optional OpenMP (host-side preprocessing loops only).
 if(EXISTS ${OMP_ROOT}/lib/libomp.dylib)
-  target_compile_options(kspaceFirstOrder-Metal PRIVATE -Xpreprocessor -fopenmp)
-  target_include_directories(kspaceFirstOrder-Metal PRIVATE ${OMP_ROOT}/include)
-  target_link_directories(kspaceFirstOrder-Metal PRIVATE ${OMP_ROOT}/lib)
-  target_link_libraries(kspaceFirstOrder-Metal PRIVATE omp)
+  target_compile_options(kwave_core PRIVATE -Xpreprocessor -fopenmp)
+  target_include_directories(kwave_core PRIVATE ${OMP_ROOT}/include)
+  target_link_directories(kwave_core PUBLIC ${OMP_ROOT}/lib)
+  target_link_libraries(kwave_core PUBLIC omp)
 endif()

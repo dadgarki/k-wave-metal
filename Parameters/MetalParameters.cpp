@@ -11,13 +11,16 @@
 #include <stdexcept>
 
 #include <dispatch/dispatch.h>
+#include <TargetConditionals.h>
 
 #include <Parameters/MetalParameters.h>
 #include <Utils/MetalUtils.h>
 
+#ifndef KWAVE_DEFAULT_METAL_LIBRARY
 // Byte array with the compiled metallib, generated at build time by cmake/EmbedMetallib.cmake.
 extern "C" const unsigned char kspaceKernelsMetallib[];
 extern "C" const unsigned long kspaceKernelsMetallibSize;
+#endif
 
 //--------------------------------------------------------------------------------------------------------------------//
 //------------------------------------------------ MetalComputeContext -----------------------------------------------//
@@ -170,6 +173,13 @@ std::string MetalParameters::getDeviceName() const
  */
 void MetalParameters::selectDevice(const int deviceIdx)
 {
+  // Re-entrant calls (library embeddings creating several sessions per process) reuse the
+  // existing device, queue, library and compute context.
+  if (mDevice)
+  {
+    return;
+  }
+
   if (deviceIdx == kDefaultDeviceIdx)
   {
     mDevice = MTL::CreateSystemDefaultDevice();
@@ -181,6 +191,15 @@ void MetalParameters::selectDevice(const int deviceIdx)
   }
   else
   {
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    // iOS has a single GPU and no MTLCopyAllDevices; any explicit index means the default.
+    mDevice = MTL::CreateSystemDefaultDevice();
+    if (!mDevice)
+    {
+      throw std::runtime_error("No Metal device available.");
+    }
+    mDeviceIdx = 0;
+#else
     NS::Array* devices = MTL::CopyAllDevices();
     if (!devices || deviceIdx < 0 || NS::UInteger(deviceIdx) >= devices->count())
     {
@@ -191,6 +210,7 @@ void MetalParameters::selectDevice(const int deviceIdx)
     mDevice->retain();
     devices->release();
     mDeviceIdx = deviceIdx;
+#endif
   }
 
   if (!mDevice->supportsFamily(MTL::GPUFamilyApple7))
@@ -225,6 +245,14 @@ bool MetalParameters::checkMemory(const size_t requiredBytes) const
  */
 void MetalParameters::loadEmbeddedLibrary()
 {
+#ifdef KWAVE_DEFAULT_METAL_LIBRARY
+  // App builds: Xcode compiles the solver .metal files into the app's default library.
+  mLibrary = mDevice->newDefaultLibrary();
+  if (!mLibrary)
+  {
+    throw std::runtime_error("Failed to load the app's default Metal shader library.");
+  }
+#else
   dispatch_data_t libraryData = dispatch_data_create(kspaceKernelsMetallib,
                                                      kspaceKernelsMetallibSize,
                                                      nullptr,
@@ -237,5 +265,6 @@ void MetalParameters::loadEmbeddedLibrary()
   {
     throwMetalError("Failed to load the embedded Metal shader library", error);
   }
+#endif
 }// end of loadEmbeddedLibrary
 //----------------------------------------------------------------------------------------------------------------------
