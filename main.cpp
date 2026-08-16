@@ -781,20 +781,113 @@
  * If not, see [http://www.gnu.org/licenses/](http://www.gnu.org/licenses/).
  */
 
+#include <cmath>
+#include <cstring>
 #include <exception>
 
 #ifdef _OPENMP
   #include <omp.h>
 #endif
 
+#include <Metal/Metal.hpp>
+
 #include <KSpaceSolver/KSpaceFirstOrderSolver.h>
+#include <KSpaceSolver/Kernels/KernelContext.h>
 #include <Logger/Logger.h>
+#include <Utils/MetalUtils.h>
 
 using std::string;
 
 //--------------------------------------------------------------------------------------------------------------------//
 //------------------------------------------------- Global methods ---------------------------------------------------//
 //--------------------------------------------------------------------------------------------------------------------//
+
+/**
+ * @brief   Smoke-test the Metal plumbing without an input file (hidden --metal-selftest flag).
+ * @details Exercises device selection, the embedded shader library, function-constant
+ *          specialization, the KernelContext argument buffer (including dereferencing a raw
+ *          gpuAddress inside a kernel) and shared-memory readback.
+ * @return  EXIT_SUCCESS when the GPU produced the expected values.
+ */
+static int runMetalSelfTest()
+{
+  try
+  {
+    MetalParameters& metalParams = Parameters::getInstance().getMetalParameters();
+    metalParams.selectDevice();
+
+    Logger::log(Logger::LogLevel::kBasic, "Metal self test on device: %s\n",
+                metalParams.getDeviceName().c_str());
+
+    constexpr unsigned int n  = 65536;
+    constexpr float        dt = 0.5f;
+
+    MTL::Device* device = metalParams.getDevice();
+
+    MTL::Buffer* pMatrix   = device->newBuffer(n * sizeof(float), MTL::ResourceStorageModeShared);
+    MTL::Buffer* ctxBuffer = device->newBuffer(sizeof(KernelContext), MTL::ResourceStorageModeShared);
+
+    KernelContext* context = static_cast<KernelContext*>(ctxBuffer->contents());
+    std::memset(context, 0, sizeof(KernelContext));
+    context->c.dt = dt;
+    context->matrices[KcUint(MatrixId::kP)] = pMatrix->gpuAddress();
+
+    // Specialize the selfTest kernel exactly the way the solver specializes its kernels.
+    const bool flags[5] = {true, false, false, false, false};   // 3D, all-matrix medium
+    MTL::FunctionConstantValues* constants = MTL::FunctionConstantValues::alloc()->init();
+    for (NS::UInteger i = 0; i < 5; i++)
+    {
+      constants->setConstantValue(&flags[i], MTL::DataTypeBool, i);
+    }
+
+    NS::Error* error = nullptr;
+    MTL::Function* function = metalParams.getLibrary()->newFunction(
+      NS::String::string("selfTest", NS::UTF8StringEncoding), constants, &error);
+    constants->release();
+    if (!function) throwMetalError("selfTest function specialization failed", error);
+
+    MTL::ComputePipelineState* pipeline = device->newComputePipelineState(function, &error);
+    function->release();
+    if (!pipeline) throwMetalError("selfTest pipeline creation failed", error);
+
+    MetalComputeContext& computeContext = metalParams.getComputeContext();
+    MTL::ComputeCommandEncoder* encoder = computeContext.encoder();
+
+    encoder->setComputePipelineState(pipeline);
+    encoder->setBuffer(ctxBuffer, 0, 0);
+    encoder->useResource(pMatrix, MTL::ResourceUsageRead | MTL::ResourceUsageWrite);
+    encoder->dispatchThreads(MTL::Size(n, 1, 1), MTL::Size(256, 1, 1));
+
+    computeContext.commitAndWait();
+
+    // selfTest writes p[i] = i * dt + 1 (the 3D branch of the function constant).
+    const float* result = static_cast<const float*>(pMatrix->contents());
+    size_t errors = 0;
+    for (unsigned int i = 0; i < n; i++)
+    {
+      if (std::fabs(result[i] - (float(i) * dt + 1.0f)) > 1e-6f) errors++;
+    }
+
+    pipeline->release();
+    pMatrix->release();
+    ctxBuffer->release();
+
+    if (errors)
+    {
+      Logger::log(Logger::LogLevel::kBasic, "Metal self test FAILED: %zu mismatches\n", errors);
+      return EXIT_FAILURE;
+    }
+
+    Logger::log(Logger::LogLevel::kBasic,
+                "Metal self test PASSED (%u elements through the KernelContext path)\n", n);
+    return EXIT_SUCCESS;
+  }
+  catch (const std::exception& e)
+  {
+    Logger::log(Logger::LogLevel::kBasic, "Metal self test FAILED: %s\n", e.what());
+    return EXIT_FAILURE;
+  }
+}// end of runMetalSelfTest
 
 /**
  * The main function of the kspaceFirstOrder-CUDA.
@@ -805,6 +898,12 @@ using std::string;
  */
 int main(int argc, char** argv)
 {
+  // Hidden plumbing smoke test - must run before command-line parsing.
+  if ((argc == 2) && (string(argv[1]) == "--metal-selftest"))
+  {
+    return runMetalSelfTest();
+  }
+
   // Create k-Space solver
   KSpaceFirstOrderSolver kSpaceSolver;
 
