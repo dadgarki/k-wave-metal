@@ -33,7 +33,7 @@
 #define OUTPUT_MESSAGES_H
 
 // Linux build
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
   #include <Logger/OutputMessagesLinux.h>
 #endif
 
@@ -59,7 +59,7 @@ OutputMessage kOutFmtCodeName
   = kOutFmtVerticalLine + "                  %s                   " + kOutFmtEol;
 /// Output message.
 OutputMessage kOutFmtKWaveVersion
-  = "kspaceFirstOrder-CUDA v1.3";
+  = "kspaceFirstOrder-Metal v1.3";
 
 /// Output message.
 OutputMessage kOutFmtGitHashLeft

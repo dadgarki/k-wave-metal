@@ -34,7 +34,7 @@
 
 #include <string>
 
-#include <Parameters/CudaParameters.h>
+#include <Parameters/MetalParameters.h>
 #include <Parameters/CommandLineParameters.h>
 #include <Utils/DimensionSizes.h>
 #include <Utils/TimeMeasure.h>
@@ -275,25 +275,24 @@ class Parameters
     std::string getGitHash() const;
 
     /**
-     * @brief Select Cuda device for execution.
+     * @brief Select Metal device for execution.
      *
-     * @throw std::runtime_error - If there is no free CUDA devices.
-     * @throw std::runtime_error - If there is no device of such a deviceIdx.
-     * @throw std::runtime_error - If the device chosen is not supported (i.e., the code was not compiled for its
-     *                             architecture).
+     * @throw std::runtime_error - If there is no Metal device of such a deviceIdx.
+     * @throw std::runtime_error - If the device chosen is not supported (Apple7 GPU family
+     *                             or newer is required).
      */
     void selectDevice();
 
     /**
-     * @brief  Get class with CudaParameters (runtime setup), const version.
-     * @return CudaParameters class.
+     * @brief  Get class with MetalParameters (runtime setup), const version.
+     * @return MetalParameters class.
      */
-    const CudaParameters& getCudaParameters() const { return mCudaParameters; };
+    const MetalParameters& getMetalParameters() const { return mMetalParameters; };
     /**
-     * @brief  Get class with CudaParameters (runtime setup), mutable version.
-     * @return CudaParameters class.
+     * @brief  Get class with MetalParameters (runtime setup), mutable version.
+     * @return MetalParameters class.
      */
-    CudaParameters&       getCudaParameters()       { return mCudaParameters; };
+    MetalParameters&       getMetalParameters()       { return mMetalParameters; };
 
     /**
      * @brief  Get number of CPU threads to use.
@@ -842,8 +841,8 @@ class Parameters
     /// Singleton instance.
     static Parameters*    sPrametersInstance;
 
-    /// Class with CUDA Parameters (runtime setup).
-    CudaParameters        mCudaParameters;
+    /// Class with Metal Parameters (runtime setup).
+    MetalParameters       mMetalParameters;
     /// Class with command line parameters
     CommandLineParameters mCommandLineParameters;
 

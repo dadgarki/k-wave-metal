@@ -6,32 +6,21 @@
  *            Brno University of Technology \n
  *            jarosjir@fit.vutbr.cz
  *
- * @brief     The implementation file containing the base class for single precisions floating point numbers (floats).
+ * @brief     The implementation file containing the base class for single precision floating
+ *            point numbers (floats). Metal port: the matrix is backed by one shared-storage
+ *            MTLBuffer, so host and device share the same memory and no transfers are needed.
  *
- * @version   kspaceFirstOrder 3.6
+ * @copyright Copyright (C) 2011 - 2020 SC\@FIT Research Group, Brno University of Technology, CZ.
+ *            Metal port modifications (C) 2026.
  *
- * @date      11 July      2011, 12:13 (created) \n
- *            11 February  2020, 16:17 (revised)
- *
- * @copyright Copyright (C) 2011 - 2020 SC\@FIT Research Group, Brno University of Technology, Brno, CZ.
- *
- * This file is part of the C++ extension of the [k-Wave Toolbox](http://www.k-wave.org).
- *
- * k-Wave is free software: you can redistribute it and/or modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
- * version.
- *
- * k-Wave is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public License for
- * more details.
- *
- * You should have received a copy of the GNU Lesser General Public License along with k-Wave.
- * If not, see [http://www.gnu.org/licenses/](http://www.gnu.org/licenses/).
+ * This file is part of the C++ extension of the k-Wave Toolbox (http://www.k-wave.org),
+ * distributed under the GNU Lesser General Public License v3.
  */
 
-#include <immintrin.h>
+#include <Metal/Metal.hpp>
 
 #include <MatrixClasses/BaseFloatMatrix.h>
+#include <Parameters/Parameters.h>
 #include <Utils/DimensionSizes.h>
 #include <Logger/Logger.h>
 
@@ -48,7 +37,7 @@ BaseFloatMatrix::BaseFloatMatrix()
     mSize(0),
     mCapacity(0),
     mHostData(nullptr),
-    mDeviceData(nullptr)
+    mBuffer(nullptr)
 {
 
 }// end of BaseFloatMatrix
@@ -69,11 +58,12 @@ void BaseFloatMatrix::zeroMatrix()
 //----------------------------------------------------------------------------------------------------------------------
 
 /**
- * Zero all allocated elements on device.
+ * Zero all allocated elements on device. With shared storage this is the same memory as the
+ * host data; callers only invoke this while the GPU is idle.
  */
 void BaseFloatMatrix::zeroDeviceMatrix()
 {
-  cudaCheckErrors(cudaMemset(mDeviceData, 0, mCapacity * sizeof(float)));
+  zeroMatrix();
 }// end of zeroDeviceMatrix
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -91,22 +81,20 @@ void BaseFloatMatrix::scalarDividedBy(const float scalar)
 //----------------------------------------------------------------------------------------------------------------------
 
 /**
- * Copy data from host -> device (CPU -> GPU).
- * The transfer is synchronous (there is nothing to overlap with in the code).
+ * Copy data from host -> device. A no-op with unified memory.
  */
 void BaseFloatMatrix::copyToDevice()
 {
-  cudaCheckErrors(cudaMemcpy(mDeviceData, mHostData, mCapacity * sizeof(float), cudaMemcpyHostToDevice));
+
 }// end of copyToDevice
 //----------------------------------------------------------------------------------------------------------------------
 
 /**
- * Copy data from device -> host (GPU -> CPU).
- * The transfer is synchronous (there is nothing to overlap with in the code).
+ * Copy data from device -> host. A no-op with unified memory.
  */
 void BaseFloatMatrix::copyFromDevice()
 {
-  cudaCheckErrors(cudaMemcpy(mHostData, mDeviceData, mCapacity * sizeof(float), cudaMemcpyDeviceToHost));
+
 }// end of copyFromDevice
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -116,29 +104,23 @@ void BaseFloatMatrix::copyFromDevice()
 //--------------------------------------------------------------------------------------------------------------------//
 
 /**
- * Memory allocation based on the capacity. \n
- * CPU memory is aligned at kDataAlignment, registered as pinned CUDA memory and zeroed.
+ * Allocate a shared-storage Metal buffer sized by the capacity and expose its contents as the
+ * host data pointer. The buffer contents are page aligned, satisfying every alignment
+ * requirement the code previously met with _mm_malloc.
  */
 void BaseFloatMatrix::allocateMemory()
 {
-  // Size of memory to allocate
-  size_t sizeInBytes = mCapacity * sizeof(float);
+  const size_t sizeInBytes = mCapacity * sizeof(float);
 
-  // Allocate CPU memory
-  mHostData = static_cast<float*>(_mm_malloc(sizeInBytes, kDataAlignment));
-  if (!mHostData)
+  mBuffer = Parameters::getInstance().getMetalParameters().getDevice()
+              ->newBuffer(sizeInBytes, MTL::ResourceStorageModeShared);
+  if (!mBuffer)
   {
     throw std::bad_alloc();
   }
 
-  // Register Host memory (pin in memory)
-  cudaCheckErrors(cudaHostRegister(mHostData, sizeInBytes, cudaHostRegisterPortable));
+  mHostData = static_cast<float*>(mBuffer->contents());
 
-  // Allocate memory on the GPU
-  if ((cudaMalloc<float>(&mDeviceData, sizeInBytes) != cudaSuccess) || (!mDeviceData))
-  {
-    throw std::bad_alloc();
-  }
   // This has to be done for simulations based on input sources
   zeroMatrix();
 }// end of allocateMemory
@@ -149,20 +131,12 @@ void BaseFloatMatrix::allocateMemory()
  */
 void BaseFloatMatrix::freeMemory()
 {
-  // Free CPU memory
-  if (mHostData)
+  if (mBuffer)
   {
-    cudaHostUnregister(mHostData);
-    _mm_free(mHostData);
+    mBuffer->release();
   }
+  mBuffer   = nullptr;
   mHostData = nullptr;
-
-  // Free GPU memory
-  if (mDeviceData)
-  {
-    cudaCheckErrors(cudaFree(mDeviceData));
-  }
-  mDeviceData = nullptr;
 }// end of freeMemory
 //----------------------------------------------------------------------------------------------------------------------
 

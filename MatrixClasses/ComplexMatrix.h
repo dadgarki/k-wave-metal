@@ -33,7 +33,6 @@
 #define COMPLEX_MATRIX_H
 
 #include <complex>
-#include <cuComplex.h>
 
 #include <MatrixClasses/BaseFloatMatrix.h>
 #include <MatrixClasses/RealMatrix.h>
@@ -100,23 +99,6 @@ class ComplexMatrix : public BaseFloatMatrix
     virtual const FloatComplex* getComplexHostData() const
     {
       return reinterpret_cast<FloatComplex*>(mHostData);
-    };
-
-    /**
-     * @brief  Get raw device complex data out of the class (for direct kernel access) .
-     * @return Mutable matrix data.
-     */
-    virtual cuFloatComplex* getComplexDeviceData()
-    {
-      return reinterpret_cast<cuFloatComplex*>(mDeviceData);
-    };
-    /**
-     * @brief  Get raw device raw complex data out of the class (for direct kernel access).
-     * @return Immutable matrix data.
-     */
-    virtual const cuFloatComplex* getComplexDeviceData() const
-    {
-      return reinterpret_cast<cuFloatComplex*>(mDeviceData);
     };
 
  /**

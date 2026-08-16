@@ -45,7 +45,11 @@
 
 #include <Utils/TimeMeasure.h>
 
-#include <KSpaceSolver/SolverCudaKernels.cuh>
+#include <KSpaceSolver/SolverMetalKernels.h>
+#include <Containers/MetalMatrixContainer.h>
+#include <MatrixClasses/FftComplexMatrix.h>
+
+#include <memory>
 
 /**
  * @class   KSpaceFirstOrderSolver
@@ -140,8 +144,8 @@ class KSpaceFirstOrderSolver
      */
     bool isCheckpointInterruption() const;
 
-    /// Initialize cuda FFT plans.
-    void initializeCufftPlans();
+    /// Initialize FFT plans.
+    void initializeFftPlans();
     /**
      * @brief   Compute pre-processing phase.
      * @details Initialize all indices, pre-compute constants such as c^2, rho0Sgx * dt  and create kappa, derivative
@@ -413,33 +417,33 @@ class KSpaceFirstOrderSolver
      * @brief  Get temporary matrix for 1D fft in x
      * @return Temporary complex 2D/3D matrix.
      */
-    CufftComplexMatrix& getTempCufftX() const
+    FftComplexMatrix& getTempCufftX() const
     {
-      return mMatrixContainer.getMatrix<CufftComplexMatrix>(MatrixContainer::MatrixIdx::kTempCufftX);
+      return mMatrixContainer.getMatrix<FftComplexMatrix>(MatrixContainer::MatrixIdx::kTempCufftX);
     };
     /**
      * @brief  Get temporary matrix for 1D fft in y.
      * @return Temporary complex 2D/3D matrix.
      */
-    CufftComplexMatrix& getTempCufftY() const
+    FftComplexMatrix& getTempCufftY() const
     {
-      return mMatrixContainer.getMatrix<CufftComplexMatrix>(MatrixContainer::MatrixIdx::kTempCufftY);;
+      return mMatrixContainer.getMatrix<FftComplexMatrix>(MatrixContainer::MatrixIdx::kTempCufftY);;
     };
     /**
      * @brief  Get temporary matrix for 1D fft in z.
      * @return Temporary complex 3D matrix.
      */
-    CufftComplexMatrix& getTempCufftZ() const
+    FftComplexMatrix& getTempCufftZ() const
     {
-      return mMatrixContainer.getMatrix<CufftComplexMatrix>(MatrixContainer::MatrixIdx::kTempCufftZ);
+      return mMatrixContainer.getMatrix<FftComplexMatrix>(MatrixContainer::MatrixIdx::kTempCufftZ);
     };
     /**
      * @brief  Get temporary matrix for cufft shift.
      * @return Temporary complex 3D matrix.
      */
-    CufftComplexMatrix& getTempCufftShift() const
+    FftComplexMatrix& getTempCufftShift() const
     {
-      return mMatrixContainer.getMatrix<CufftComplexMatrix>(MatrixContainer::MatrixIdx::kTempCufftShift);
+      return mMatrixContainer.getMatrix<FftComplexMatrix>(MatrixContainer::MatrixIdx::kTempCufftShift);
     };
 
     //------------------------------------ Getters for real and index matrices ---------------------------------------//
@@ -572,6 +576,10 @@ class KSpaceFirstOrderSolver
     MatrixContainer       mMatrixContainer;
     /// Output stream container.
     OutputStreamContainer mOutputStreamContainer;
+    /// KernelContext argument buffer builder (device constants + matrix address table).
+    MetalMatrixContainer  mMetalMatrixContainer;
+    /// Pipeline states and dispatchers for the solver kernels; created after preprocessing.
+    std::unique_ptr<SolverMetalKernels> mSolverKernels;
 
     /// Global parameters of the simulation.
     Parameters& mParameters;

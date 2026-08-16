@@ -34,7 +34,7 @@
 #define ERROR_MESSAGES_H
 
 // Linux build.
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
   #include <Logger/ErrorMessagesLinux.h>
 #endif
 

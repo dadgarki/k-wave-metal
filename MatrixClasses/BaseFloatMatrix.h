@@ -35,6 +35,8 @@
 #include <MatrixClasses/BaseMatrix.h>
 #include <Utils/DimensionSizes.h>
 
+namespace MTL { class Buffer; }
+
 /**
  * @class   BaseFloatMatrix
  * @brief   Abstract base class for float based matrices defining basic interface. Higher dimensional
@@ -83,19 +85,16 @@ class BaseFloatMatrix : public BaseMatrix
      */
     virtual const float* getHostData()                const { return mHostData; }
     /**
-     * @brief  Get matrix data stored on the device side (for direct device kernels).
-     * @return Pointer to immutable matrix data on the device side.
+     * @brief   Get the Metal buffer backing this matrix.
+     * @details The host data pointer is the buffer's shared-storage contents, so host and
+     *          device always observe the same memory (Apple Silicon unified memory).
+     * @return  Metal buffer holding the matrix data.
      */
-    virtual float*       getDeviceData()                    { return mDeviceData; }
-    /**
-     * @brief  Get matrix data stored on the device side (for direct device kernels), const version.
-     * @return Pointer to immutable matrix data on the device side.
-     */
-    virtual const float* getDeviceData()              const { return mDeviceData; }
+    virtual MTL::Buffer* getDeviceBuffer()            const { return mBuffer; }
 
-    /// Copy data from host -> device (CPU -> GPU).
+    /// Copy data from host -> device. A no-op with shared storage; kept for call-site compatibility.
     virtual void copyToDevice() override;
-    /// Copy data from device -> host (GPU -> CPU).
+    /// Copy data from device -> host. A no-op with shared storage; kept for call-site compatibility.
     virtual void copyFromDevice() override;
 
     /// Zero all elements of the matrix (NUMA first touch).
@@ -111,11 +110,11 @@ class BaseFloatMatrix : public BaseMatrix
 
   protected:
    /**
-    * @brief Aligned memory allocation (both on host and device).
+    * @brief Allocate a shared-storage Metal buffer and point the host data at its contents.
     * @throw std::bad_alloc - If there's not enough memory.
     */
     virtual void allocateMemory();
-    /// Memory deallocation (both on CPU and GPU).
+    /// Release the Metal buffer.
     virtual void freeMemory();
 
     /// Dimension sizes.
@@ -126,10 +125,10 @@ class BaseFloatMatrix : public BaseMatrix
     /// Total number of allocated elements (in terms of floats).
     size_t mCapacity;
 
-    /// Raw CPU matrix data.
+    /// Raw CPU matrix data - points into mBuffer's shared-storage contents.
     float* mHostData;
-    /// Raw GPU matrix data.
-    float* mDeviceData;
+    /// Metal buffer backing the matrix (retained).
+    MTL::Buffer* mBuffer;
 
   private:
 

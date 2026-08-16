@@ -33,21 +33,14 @@
   #include <omp.h>
 #endif
 
-// Windows build needs to undefine macro MINMAX to support std::limits
-#ifdef _WIN64
-  #ifndef NOMINMAX
-    # define NOMINMAX
-  #endif
-
-  #include <windows.h>
-#endif
+#include <sys/sysctl.h>
 
 #include <exception>
 #include <stdexcept>
 #include <limits>
 
 #include <Parameters/Parameters.h>
-#include <Parameters/CudaParameters.h>
+#include <Parameters/MetalParameters.h>
 #include <Logger/Logger.h>
 #include <MatrixClasses/IndexMatrix.h>
 
@@ -672,12 +665,12 @@ void Parameters::selectDevice()
   Logger::log(Logger::LogLevel::kBasic, kOutFmtSelectedDevice);
   Logger::flush(Logger::LogLevel::kBasic);
 
-  int deviceIdx = mCommandLineParameters.getCudaDeviceIdx();
-  mCudaParameters.selectDevice(deviceIdx); // Throws an exception when wrong
+  int deviceIdx = mCommandLineParameters.getDeviceIdx();
+  mMetalParameters.selectDevice(deviceIdx); // Throws an exception when wrong
 
-  Logger::log(Logger::LogLevel::kBasic, kOutFmtDeviceId, mCudaParameters.getDeviceIdx());
+  Logger::log(Logger::LogLevel::kBasic, kOutFmtDeviceId, mMetalParameters.getDeviceIdx());
 
-  Logger::log(Logger::LogLevel::kBasic, kOutFmtDeviceName, mCudaParameters.getDeviceName().c_str());
+  Logger::log(Logger::LogLevel::kBasic, kOutFmtDeviceName, mMetalParameters.getDeviceName().c_str());
 }// end of selectDevice
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -687,44 +680,16 @@ void Parameters::selectDevice()
  */
 std::string Parameters::getProcessorName() const
 {
-  std::string processorName = "";
+  // On macOS the brand string is exposed through sysctl (works on Apple Silicon and Intel).
+  char   brandString[128] = "";
+  size_t size             = sizeof(brandString);
 
-  // Processor registry
-  using ProcessorRegistry = unsigned int[4];
-  ProcessorRegistry regs{0 ,0, 0, 0};
-
-  auto cpuid = [](unsigned int funcId, unsigned int subFuncId, ProcessorRegistry& regs)
+  if (sysctlbyname("machdep.cpu.brand_string", &brandString, &size, nullptr, 0) != 0)
   {
-    // Linux build
-    #ifdef __linux__
-      asm volatile
-        ("cpuid"
-          : "=a" (regs[0]),
-            "=b" (regs[1]),
-            "=c" (regs[2]),
-            "=d" (regs[3])
-         : "a" (funcId), "c" (subFuncId)
-      );
-     // ECX is set to zero for CPUID function 4
-    #endif
-
-    // Windows build
-    #ifdef _WIN64
-      __cpuidex((int*)(regs), int(funcId), int(subFuncId));
-    #endif
-  };
-
-
-  // Get processor brand string
-  // This seems to be working for both Intel & AMD vendors
-  for (unsigned int i = 0x80000002; i < 0x80000005; i++)
-  {
-    cpuid(i, 0, regs);
-    processorName += std::string((const char*)&regs[0], 4);
-    processorName += std::string((const char*)&regs[1], 4);
-    processorName += std::string((const char*)&regs[2], 4);
-    processorName += std::string((const char*)&regs[3], 4);
+    return "Unknown";
   }
+
+  std::string processorName(brandString);
 
   // Remove leading spaces
   processorName.erase(0, processorName.find_first_not_of(" \t\n"));
@@ -1018,7 +983,7 @@ void Parameters::printSensorInfo()
  * Constructor.
  */
 Parameters::Parameters()
-  : mCudaParameters(),
+  : mMetalParameters(),
     mCommandLineParameters(),
     mInputFile(), mOutputFile(), mCheckpointFile(), mFileHeader(),
     mFullDimensionSizes(0,0,0), mReducedDimensionSizes(0,0,0),

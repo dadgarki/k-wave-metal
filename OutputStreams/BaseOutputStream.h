@@ -36,6 +36,8 @@
 #include <MatrixClasses/IndexMatrix.h>
 #include <Hdf5/Hdf5File.h>
 
+namespace MTL { class Buffer; }
+
 /**
  * @class   BaseOutputStream
  * @brief   Abstract base class for output data streams (sampled data).
@@ -143,10 +145,10 @@ class BaseOutputStream
 
     /// Buffer size.
     size_t mBufferSize;
-    /// Temporary buffer for store on the device side.
+    /// Host view of the sampling buffer - points into mBuffer's shared-storage contents.
     float* mHostBuffer;
-    /// Temporary buffer on the device side - only for aggregated quantities.
-    float* mDeviceBuffer;
+    /// Shared-storage Metal buffer the sampling kernels write into (retained).
+    MTL::Buffer* mBuffer;
 };// end of BaseOutputStream
 //----------------------------------------------------------------------------------------------------------------------
 

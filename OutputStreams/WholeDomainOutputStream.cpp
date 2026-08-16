@@ -33,7 +33,7 @@
 #include <OutputStreams/WholeDomainOutputStream.h>
 #include <Parameters/Parameters.h>
 
-#include <OutputStreams/OutputStreamsCudaKernels.cuh>
+#include <OutputStreams/OutputStreamsMetalKernels.h>
 
 //--------------------------------------------------------------------------------------------------------------------//
 //------------------------------------------------- Public methods ---------------------------------------------------//
@@ -138,60 +138,36 @@ void WholeDomainOutputStream::reopen()
  */
 void WholeDomainOutputStream::sample()
 {
-  switch (mReduceOp)
+  if (mReduceOp == ReduceOperator::kNone)
   {
-    case ReduceOperator::kNone:
-    {
-      // Copy all data from decice to host (no need to use a kernel)
-      // This violates the const prerequisite, however, this routine is still NOT used in the code
-      const_cast<RealMatrix&>(mSourceMatrix).copyFromDevice();
+    // Direct HDF5 offload of the source matrix (no kernel needed). With unified memory the
+    // host reads the matrix in place, so the GPU must have finished this time step first.
+    // This routine is still NOT used in the code.
+    Parameters::getInstance().getMetalParameters().getComputeContext().commitAndWait();
 
-      // We use here direct HDF5 offload using MEMSPACE - seems to be faster for bigger datasets
-      const DimensionSizes datasetPosition(0, 0, 0, mSampledTimeStep); //4D position in the dataset
+    // We use here direct HDF5 offload using MEMSPACE - seems to be faster for bigger datasets
+    const DimensionSizes datasetPosition(0, 0, 0, mSampledTimeStep); //4D position in the dataset
 
-      DimensionSizes cuboidSize(mSourceMatrix.getDimensionSizes());// Size of the cuboid
-      cuboidSize.nt = 1;
+    DimensionSizes cuboidSize(mSourceMatrix.getDimensionSizes());// Size of the cuboid
+    cuboidSize.nt = 1;
 
-      mFile.writeCuboidToHyperSlab(mDataset,
-                                   datasetPosition,
-                                   DimensionSizes(0, 0, 0, 0), // position in the SourceMatrix
-                                   cuboidSize,
-                                   mSourceMatrix.getDimensionSizes(),
-                                   mSourceMatrix.getHostData());
+    mFile.writeCuboidToHyperSlab(mDataset,
+                                 datasetPosition,
+                                 DimensionSizes(0, 0, 0, 0), // position in the SourceMatrix
+                                 cuboidSize,
+                                 mSourceMatrix.getDimensionSizes(),
+                                 mSourceMatrix.getHostData());
 
-      // Move forward in time
-      mSampledTimeStep++;
-
-      break;
-    }// case kNone
-
-    case ReduceOperator::kRms:
-    {
-      OutputStreamsCudaKernels::sampleAll<ReduceOperator::kRms>
-                                         (mDeviceBuffer,
-                                          mSourceMatrix.getDeviceData(),
-                                          mSourceMatrix.size());
-      break;
-    }// case kRms
-
-    case ReduceOperator::kMax:
-    {
-      OutputStreamsCudaKernels::sampleAll<ReduceOperator::kMax>
-                                         (mDeviceBuffer,
-                                          mSourceMatrix.getDeviceData(),
-                                          mSourceMatrix.size());
-      break;
-    }//case roMAX
-
-    case ReduceOperator::kMin:
-    {
-      OutputStreamsCudaKernels::sampleAll<ReduceOperator::kMin>
-                                         (mDeviceBuffer,
-                                          mSourceMatrix.getDeviceData(),
-                                          mSourceMatrix.size());
-      break;
-    }//case kMin
-  }// switch
+    // Move forward in time
+    mSampledTimeStep++;
+  }
+  else
+  {
+    OutputStreamsMetalKernels::sampleAll(mReduceOp,
+                                         mBuffer,
+                                         mSourceMatrix.getDeviceBuffer(),
+                                         mSourceMatrix.size());
+  }
 }// end of sample
 //----------------------------------------------------------------------------------------------------------------------
 

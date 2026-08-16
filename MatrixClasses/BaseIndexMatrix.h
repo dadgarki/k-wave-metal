@@ -35,6 +35,8 @@
 #include <MatrixClasses/BaseMatrix.h>
 #include <Utils/DimensionSizes.h>
 
+namespace MTL { class Buffer; }
+
 /**
  * @class   BaseIndexMatrix
  * @brief   Abstract base class for index based matrices defining basic interface.
@@ -85,15 +87,12 @@ class BaseIndexMatrix : public BaseMatrix
      */
     virtual const size_t* getHostData()               const { return mHostData; }
     /**
-     * @brief  Get matrix data stored on the device side (for direct device kernels).
-     * @return Pointer to mutable matrix data on the device side.
+     * @brief   Get the Metal buffer backing this matrix.
+     * @details The host data pointer is the buffer's shared-storage contents, so host and
+     *          device always observe the same memory (Apple Silicon unified memory).
+     * @return  Metal buffer holding the matrix data.
      */
-    virtual size_t*       getDeviceData()                   { return mDeviceData; }
-    /**
-     * @brief  Get matrix data stored on the device side (for direct device kernels), const version.
-     * @return Pointer to immutable matrix data on the device side.
-     */
-    virtual const size_t* getDeviceData()             const { return mDeviceData; }
+    virtual MTL::Buffer* getDeviceBuffer()            const { return mBuffer; }
 
     /// Copy data from host -> device (CPU -> GPU).
     virtual void copyToDevice() override;
@@ -106,11 +105,11 @@ class BaseIndexMatrix : public BaseMatrix
 
   protected:
    /**
-    * @brief Aligned memory allocation (both on CPU and GPU).
+    * @brief Allocate a shared-storage Metal buffer and point the host data at its contents.
     * @throw std::bad_alloc - If there's not enough memory.
     */
     virtual void allocateMemory();
-    /// Memory deallocation (both on CPU and GPU).
+    /// Release the Metal buffer.
     virtual void freeMemory();
 
     /// Dimension sizes.
@@ -121,10 +120,10 @@ class BaseIndexMatrix : public BaseMatrix
     /// Total number of allocated elements (in terms of size_t).
     size_t mCapacity;
 
-    /// Raw CPU matrix data.
+    /// Raw CPU matrix data - points into mBuffer's shared-storage contents.
     size_t* mHostData;
-    /// Raw GPU matrix data.
-    size_t* mDeviceData;
+    /// Metal buffer backing the matrix (retained).
+    MTL::Buffer* mBuffer;
 
   private:
 

@@ -30,20 +30,12 @@
  */
 
 #include <cmath>
-#include <immintrin.h>
 #include <limits>
 
-// Windows build needs to undefine macro MINMAX to support std::limits
-#ifdef _WIN64
-  #ifndef NOMINMAX
-    # define NOMINMAX
-  #endif
-
-  #include <windows.h>
-#endif
+#include <Metal/Metal.hpp>
 
 #include <OutputStreams/BaseOutputStream.h>
-#include <OutputStreams/OutputStreamsCudaKernels.cuh>
+#include <OutputStreams/OutputStreamsMetalKernels.h>
 
 #include <Logger/Logger.h>
 #include <Parameters/Parameters.h>
@@ -65,7 +57,7 @@ BaseOutputStream::BaseOutputStream(Hdf5File&            file,
     mReduceOp(reduceOp),
     mBufferSize(0),
     mHostBuffer(nullptr),
-    mDeviceBuffer(nullptr)
+    mBuffer(nullptr)
 {
 
 }// end of BaseOutputStream
@@ -89,7 +81,7 @@ void BaseOutputStream::postProcess()
       const float scalingCoeff = 1.0f / (Parameters::getInstance().getNt() -
                                          Parameters::getInstance().getSamplingStartTimeIndex());
 
-      OutputStreamsCudaKernels::postProcessingRms(mDeviceBuffer, scalingCoeff, mBufferSize);
+      OutputStreamsMetalKernels::postProcessingRms(mBuffer, scalingCoeff, mBufferSize);
       break;
     }
 
@@ -117,15 +109,19 @@ void BaseOutputStream::postProcess()
  */
 void BaseOutputStream::allocateMemory()
 {
-  // Allocate memory on the host side
-  mHostBuffer = (float*) _mm_malloc(mBufferSize * sizeof(float), kDataAlignment);
+  // One shared-storage Metal buffer serves as both the host and the device buffer
+  // (Apple Silicon unified memory) - this subsumes both the CUDA zero-copy path used for
+  // raw time series and the device-resident buffers used for aggregated quantities.
+  mBuffer = Parameters::getInstance().getMetalParameters().getDevice()
+              ->newBuffer(mBufferSize * sizeof(float), MTL::ResourceStorageModeShared);
 
-  if (!mHostBuffer)
+  if (!mBuffer)
   {
     throw std::bad_alloc();
   }
 
-  // Memory allocation done on core 0 - GPU is pinned to the first sockets
+  mHostBuffer = static_cast<float*>(mBuffer->contents());
+
   // We need different initialization for different reduction ops.
   switch (mReduceOp)
   {
@@ -170,29 +166,6 @@ void BaseOutputStream::allocateMemory()
     }//kMin
   }// switch
 
-  // Register Host memory (pin in memory only - no mapped data)
-  cudaCheckErrors(cudaHostRegister(mHostBuffer,
-                                   mBufferSize * sizeof (float),
-                                   cudaHostRegisterPortable | cudaHostRegisterMapped));
-  // cudaHostAllocWriteCombined - cannot be used since GPU writes and CPU reads
-
-  // Map host data to device memory (raw data) or allocate a data data (aggregated)
-  if (mReduceOp == ReduceOperator::kNone)
-  {
-    // Register CPU memory for zero-copy
-    cudaCheckErrors(cudaHostGetDevicePointer<float>(&mDeviceBuffer, mHostBuffer, 0));
-  }
-  else
-  {
-    // Allocate memory on the GPU side
-    if ((cudaMalloc<float>(&mDeviceBuffer, mBufferSize * sizeof (float))!= cudaSuccess) || (!mDeviceBuffer))
-    {
-      throw std::bad_alloc();
-    }
-
-    // If doing aggregation copy initialized arrays on GPU
-    copyToDevice();
-  }
 }// end of allocateMemory
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -201,20 +174,12 @@ void BaseOutputStream::allocateMemory()
  */
 void BaseOutputStream::freeMemory()
 {
-  // Free host buffer
-  if (mHostBuffer)
+  if (mBuffer)
   {
-    cudaHostUnregister(mHostBuffer);
-    _mm_free(mHostBuffer);
+    mBuffer->release();
   }
+  mBuffer     = nullptr;
   mHostBuffer = nullptr;
-
-  // Free GPU memory
-  if (mReduceOp != ReduceOperator::kNone)
-  {
-    cudaCheckErrors(cudaFree(mDeviceBuffer));
-  }
-  mDeviceBuffer = nullptr;
 }// end of FreeMemory
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -223,7 +188,7 @@ void BaseOutputStream::freeMemory()
  */
 void BaseOutputStream::copyToDevice()
 {
-  cudaCheckErrors(cudaMemcpy(mDeviceBuffer, mHostBuffer, mBufferSize * sizeof(float), cudaMemcpyHostToDevice));
+  // A no-op with unified memory.
 }// end of copyToDevice
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -232,7 +197,7 @@ void BaseOutputStream::copyToDevice()
  */
 void BaseOutputStream::copyFromDevice()
 {
-  cudaCheckErrors(cudaMemcpy(mHostBuffer, mDeviceBuffer, mBufferSize * sizeof(float), cudaMemcpyDeviceToHost));
+  // A no-op with unified memory.
 }// end of copyFromDevice
 //----------------------------------------------------------------------------------------------------------------------
 

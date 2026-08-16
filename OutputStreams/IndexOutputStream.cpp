@@ -30,8 +30,10 @@
  * If not, see [http://www.gnu.org/licenses/](http://www.gnu.org/licenses/).
  */
 
+#include <Metal/Metal.hpp>
+
 #include <OutputStreams/IndexOutputStream.h>
-#include <OutputStreams/OutputStreamsCudaKernels.cuh>
+#include <OutputStreams/OutputStreamsMetalKernels.h>
 
 #include <Parameters/Parameters.h>
 #include <Logger/Logger.h>
@@ -52,10 +54,9 @@ IndexOutputStream::IndexOutputStream(Hdf5File&            file,
     mSensorMask(sensorMask),
     mDataset(H5I_BADID),
     mSampledTimeStep(0),
-    mEventSamplingFinished()
+    mSamplingCommandBuffer(nullptr)
 {
-  // Create event for sampling
-  cudaCheckErrors(cudaEventCreate(&mEventSamplingFinished));
+
 }// end of IndexOutputStream
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -64,8 +65,11 @@ IndexOutputStream::IndexOutputStream(Hdf5File&            file,
  */
 IndexOutputStream::~IndexOutputStream()
 {
-  // Destroy sampling event
-  cudaCheckErrors(cudaEventDestroy(mEventSamplingFinished));
+  if (mSamplingCommandBuffer)
+  {
+    mSamplingCommandBuffer->release();
+    mSamplingCommandBuffer = nullptr;
+  }
 
   close();
   // free memory
@@ -166,53 +170,24 @@ void IndexOutputStream::reopen()
  */
 void IndexOutputStream::sample()
 {
-  switch (mReduceOp)
+  OutputStreamsMetalKernels::sampleIndex(mReduceOp,
+                                         mBuffer,
+                                         0,
+                                         mSourceMatrix.getDeviceBuffer(),
+                                         mSensorMask.getDeviceBuffer(),
+                                         mSensorMask.size());
+
+  if (mReduceOp == ReduceOperator::kNone)
   {
-    case ReduceOperator::kNone:
-    {
-      OutputStreamsCudaKernels::sampleIndex<ReduceOperator::kNone>
-                                           (mDeviceBuffer,
-                                            mSourceMatrix.getDeviceData(),
-                                            mSensorMask.getDeviceData(),
-                                            mSensorMask.size());
+    // Remember the command buffer carrying this sampling; its completion replaces the CUDA
+    // event. The buffer is committed by the solver at the end of the same time step.
+    MTL::CommandBuffer* commandBuffer =
+      Parameters::getInstance().getMetalParameters().getComputeContext().commandBuffer();
 
-      // Record an event when the data has been copied over.
-      cudaCheckErrors(cudaEventRecord(mEventSamplingFinished));
-
-      break;
-    }
-
-    case ReduceOperator::kRms:
-    {
-      OutputStreamsCudaKernels::sampleIndex<ReduceOperator::kRms>
-                                           (mDeviceBuffer,
-                                            mSourceMatrix.getDeviceData(),
-                                            mSensorMask.getDeviceData(),
-                                            mSensorMask.size());
-
-      break;
-    }
-
-    case ReduceOperator::kMax:
-    {
-      OutputStreamsCudaKernels::sampleIndex<ReduceOperator::kMax>
-                                           (mDeviceBuffer,
-                                            mSourceMatrix.getDeviceData(),
-                                            mSensorMask.getDeviceData(),
-                                            mSensorMask.size());
-      break;
-    }
-
-    case ReduceOperator::kMin:
-    {
-      OutputStreamsCudaKernels::sampleIndex<ReduceOperator::kMin>
-                                           (mDeviceBuffer,
-                                            mSourceMatrix.getDeviceData(),
-                                            mSensorMask.getDeviceData(),
-                                            mSensorMask.size());
-      break;
-    }
-  }// switch
+    commandBuffer->retain();
+    if (mSamplingCommandBuffer) mSamplingCommandBuffer->release();
+    mSamplingCommandBuffer = commandBuffer;
+  }
 }// end of sample
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -223,8 +198,11 @@ void IndexOutputStream::flushRaw()
 {
   if (mReduceOp == ReduceOperator::kNone)
   {
-    // Make sure the data has been copied from the GPU
-    cudaEventSynchronize(mEventSamplingFinished);
+    // Make sure the GPU has finished the sampling recorded for this stream.
+    if (mSamplingCommandBuffer)
+    {
+      mSamplingCommandBuffer->waitUntilCompleted();
+    }
 
     // Only raw time series are flushed down to the disk every time step
     flushBufferToFile();

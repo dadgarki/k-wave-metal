@@ -284,8 +284,19 @@ class MatrixContainer
     /// Copy all matrices from device to host (GPU -> CPU).
     void copyMatricesFromDevice();
 
-    /// Copy matrix records to the CudaMatrixContainer.
-    void copyContainerToDeveice();
+    /**
+     * @brief   Invoke a functor on every record in the container.
+     * @details Used by MetalMatrixContainer to build the GPU address table.
+     * @param   [in] functor - Callable taking (const MatrixIdx, const MatrixRecord&).
+     */
+    template<typename TFunctor>
+    void forEachRecord(TFunctor functor) const
+    {
+      for (const auto& it : mContainer)
+      {
+        functor(it.first, it.second);
+      }
+    }
 
     /**
      * @brief  Get the dataset name of the matrix in the HDF5 file.

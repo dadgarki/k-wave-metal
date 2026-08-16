@@ -252,7 +252,7 @@ class CommandLineParameters
      * @brief  Get GPU device id specified by the user (not necessary the one the code runs on).
      * @return Device id specified by the user.
      */
-    int    getCudaDeviceIdx()           const { return mCudaDeviceIdx; };
+    int    getDeviceIdx()           const { return mDeviceIdx; };
 
     /**
      * @brief  Get progress print interval.
@@ -433,7 +433,7 @@ class CommandLineParameters
     size_t mNumberOfThreads;
 
     /// Id of selected GPU devices.
-    int    mCudaDeviceIdx;
+    int    mDeviceIdx;
 
     /// Progress interval value.
     size_t mProgressPrintInterval;

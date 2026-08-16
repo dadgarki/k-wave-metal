@@ -30,8 +30,10 @@
  * If not, see [http://www.gnu.org/licenses/](http://www.gnu.org/licenses/).
  */
 
+#include <Metal/Metal.hpp>
+
 #include <OutputStreams/CuboidOutputStream.h>
-#include <OutputStreams/OutputStreamsCudaKernels.cuh>
+#include <OutputStreams/OutputStreamsMetalKernels.h>
 
 #include <Parameters/Parameters.h>
 #include <Logger/Logger.h>
@@ -52,10 +54,10 @@ CuboidOutputStream::CuboidOutputStream(Hdf5File&            file,
     mSensorMask(sensorMask),
     mGroup(H5I_BADID),
     mSampledTimeStep(0),
-    mEventSamplingFinished()
+    mSamplingCommandBuffer(nullptr)
 {
   // Create event for sampling
-  cudaCheckErrors(cudaEventCreate(&mEventSamplingFinished));
+
 }// end of CuboidOutputStream
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -64,8 +66,11 @@ CuboidOutputStream::CuboidOutputStream(Hdf5File&            file,
  */
 CuboidOutputStream::~CuboidOutputStream()
 {
-  // Destroy sampling event
-  cudaCheckErrors(cudaEventDestroy(mEventSamplingFinished));
+  if (mSamplingCommandBuffer)
+  {
+    mSamplingCommandBuffer->release();
+    mSamplingCommandBuffer = nullptr;
+  }
   // Close the stream
   close();
   // Free memory
@@ -193,85 +198,49 @@ void CuboidOutputStream::sample()
   size_t cuboidInBufferStart = 0;
 
   // Dimension sizes of the matrix being sampled
-  const dim3 dimSizes (static_cast<unsigned int>(mSourceMatrix.getDimensionSizes().nx),
-                       static_cast<unsigned int>(mSourceMatrix.getDimensionSizes().ny),
-                       static_cast<unsigned int>(mSourceMatrix.getDimensionSizes().nz));
+  const size_t dimSizes[3] = {mSourceMatrix.getDimensionSizes().nx,
+                              mSourceMatrix.getDimensionSizes().ny,
+                              mSourceMatrix.getDimensionSizes().nz};
 
   // Run over all cuboids - this is not a good solution as we need to run a distinct kernel for a cuboid
   for (size_t cuboidIdx = 0; cuboidIdx < mCuboidsInfo.size(); cuboidIdx++)
   {
     // Copy down dim sizes
-    const dim3 topLeftCorner(static_cast<unsigned int>(mSensorMask.getTopLeftCorner(cuboidIdx).nx),
-                             static_cast<unsigned int>(mSensorMask.getTopLeftCorner(cuboidIdx).ny),
-                             static_cast<unsigned int>(mSensorMask.getTopLeftCorner(cuboidIdx).nz));
-    const dim3 bottomRightCorner(static_cast<unsigned int>(mSensorMask.getBottomRightCorner(cuboidIdx).nx),
-                                 static_cast<unsigned int>(mSensorMask.getBottomRightCorner(cuboidIdx).ny),
-                                 static_cast<unsigned int>(mSensorMask.getBottomRightCorner(cuboidIdx).nz));
+    const size_t topLeftCorner[3]     = {mSensorMask.getTopLeftCorner(cuboidIdx).nx,
+                                         mSensorMask.getTopLeftCorner(cuboidIdx).ny,
+                                         mSensorMask.getTopLeftCorner(cuboidIdx).nz};
+    const size_t bottomRightCorner[3] = {mSensorMask.getBottomRightCorner(cuboidIdx).nx,
+                                         mSensorMask.getBottomRightCorner(cuboidIdx).ny,
+                                         mSensorMask.getBottomRightCorner(cuboidIdx).nz};
 
     // Get number of samples within the cuboid
     const size_t nSamples = (mSensorMask.getBottomRightCorner(cuboidIdx) -
                              mSensorMask.getTopLeftCorner(cuboidIdx)
                             ).nElements();
 
-    switch (mReduceOp)
-    {
-      case ReduceOperator::kNone:
-      {
-        // Kernel to sample raw quantities inside one cuboid
-        OutputStreamsCudaKernels::sampleCuboid<ReduceOperator::kNone>
-                                              (mDeviceBuffer + cuboidInBufferStart,
-                                               mSourceMatrix.getDeviceData(),
-                                               topLeftCorner,
-                                               bottomRightCorner,
-                                               dimSizes,
-                                               nSamples);
-        break;
-      }
-
-      case ReduceOperator::kRms:
-      {
-        OutputStreamsCudaKernels::sampleCuboid<ReduceOperator::kRms>
-                                              (mDeviceBuffer + cuboidInBufferStart,
-                                               mSourceMatrix.getDeviceData(),
-                                               topLeftCorner,
-                                               bottomRightCorner,
-                                               dimSizes,
-                                               nSamples);
-        break;
-      }
-
-      case ReduceOperator::kMax:
-      {
-        OutputStreamsCudaKernels::sampleCuboid<ReduceOperator::kMax>
-                                              (mDeviceBuffer + cuboidInBufferStart,
-                                               mSourceMatrix.getDeviceData(),
-                                               topLeftCorner,
-                                               bottomRightCorner,
-                                               dimSizes,
-                                               nSamples);
-        break;
-      }
-
-      case ReduceOperator::kMin:
-      {
-        OutputStreamsCudaKernels::sampleCuboid<ReduceOperator::kMin>
-                                              (mDeviceBuffer + cuboidInBufferStart,
-                                               mSourceMatrix.getDeviceData(),
-                                               topLeftCorner,
-                                               bottomRightCorner,
-                                               dimSizes,
-                                               nSamples);
-        break;
-      }
-    }
+    // Kernel to sample quantities inside one cuboid
+    OutputStreamsMetalKernels::sampleCuboid(mReduceOp,
+                                            mBuffer,
+                                            cuboidInBufferStart,
+                                            mSourceMatrix.getDeviceBuffer(),
+                                            topLeftCorner,
+                                            bottomRightCorner,
+                                            dimSizes,
+                                            nSamples);
 
     cuboidInBufferStart += nSamples;
   }
 
   if (mReduceOp == ReduceOperator::kNone)
   {
-    // Record an event when the data has been copied over.
-    cudaCheckErrors(cudaEventRecord(mEventSamplingFinished));
+    // Remember the command buffer carrying this sampling; its completion replaces the CUDA
+    // event. The buffer is committed by the solver at the end of the same time step.
+    MTL::CommandBuffer* commandBuffer =
+      Parameters::getInstance().getMetalParameters().getComputeContext().commandBuffer();
+
+    commandBuffer->retain();
+    if (mSamplingCommandBuffer) mSamplingCommandBuffer->release();
+    mSamplingCommandBuffer = commandBuffer;
   }
 }// end of sample
 //----------------------------------------------------------------------------------------------------------------------
@@ -283,8 +252,11 @@ void CuboidOutputStream::flushRaw()
 {
   if (mReduceOp == ReduceOperator::kNone)
   {
-    // Make sure the data has been copied from the GPU
-    cudaEventSynchronize(mEventSamplingFinished);
+    // Make sure the GPU has finished the sampling recorded for this stream.
+    if (mSamplingCommandBuffer)
+    {
+      mSamplingCommandBuffer->waitUntilCompleted();
+    }
 
     // Only raw time series are flushed down to the disk every time step
     flushBufferToFile();

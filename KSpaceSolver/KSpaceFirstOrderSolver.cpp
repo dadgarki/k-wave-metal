@@ -30,7 +30,7 @@
  */
 
 // Linux build
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
   #include <sys/resource.h>
 #endif
 
@@ -50,7 +50,12 @@
 #include <limits>
 
 #include <KSpaceSolver/KSpaceFirstOrderSolver.h>
-#include <KSpaceSolver/SolverCudaKernels.cuh>
+#include <KSpaceSolver/SolverMetalKernels.h>
+#include <MatrixClasses/FftComplexMatrix.h>
+#include <OutputStreams/OutputStreamsMetalKernels.h>
+#include <Utils/MetalUtils.h>
+
+#include <Metal/Metal.hpp>
 #include <Containers/MatrixContainer.h>
 #include <Logger/Logger.h>
 
@@ -176,14 +181,12 @@ KSpaceFirstOrderSolver::KSpaceFirstOrderSolver()
  */
 KSpaceFirstOrderSolver::~KSpaceFirstOrderSolver()
 {
-  // Delete CUDA FFT plans and related data
-  CufftComplexMatrix::destroyAllPlansAndStaticData();
+  // Delete FFT plans and related data
+  FftComplexMatrix::destroyAllPlansAndStaticData();
+  OutputStreamsMetalKernels::destroyCachedPipelines();
 
   // Free memory
   freeMemory();
-
-  // Reset device after the run - recommended by CUDA SDK
-  cudaDeviceReset();
 }// end of ~KSpaceFirstOrderSolver
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -329,13 +332,11 @@ void KSpaceFirstOrderSolver::compute()
   Logger::log(Logger::LogLevel::kBasic, kOutFmtFftPlans);
   Logger::flush(Logger::LogLevel::kBasic);
 
-  CudaParameters& cudaParameters = mParameters.getCudaParameters();
-
   // FFT initialization and preprocessing
   try
   {
-    // Initialize all cuda FFT plans
-    initializeCufftPlans();
+    // Initialize all FFT plans
+    initializeFftPlans();
     Logger::log(Logger::LogLevel::kBasic, kOutFmtDone);
 
     Logger::log(Logger::LogLevel::kBasic,kOutFmtPreProcessing);
@@ -352,12 +353,13 @@ void KSpaceFirstOrderSolver::compute()
     }
 
     mPreProcessingTime.stop();
-    // Set kernel configurations
-    cudaParameters.setKernelConfiguration();
 
-    // Set up constant memory - copy over to GPU
-    // Constant memory uses some variables calculated during preprocessing
-    cudaParameters.setUpDeviceConstants();
+    // Create the pipeline states holder specialized on this simulation's flags.
+    mSolverKernels.reset(new SolverMetalKernels(mParameters.getMetalParameters()));
+
+    // Build the KernelContext buffer (device constants + matrix address table).
+    // The constants use some variables calculated during preprocessing.
+    mMetalMatrixContainer.create(mMatrixContainer);
 
     Logger::log(Logger::LogLevel::kBasic, kOutFmtDone);
   }
@@ -377,19 +379,6 @@ void KSpaceFirstOrderSolver::compute()
   Logger::log(Logger::LogLevel::kBasic, kOutFmtCurrentHostMemory,   getHostMemoryUsage());
   Logger::log(Logger::LogLevel::kBasic, kOutFmtCurrentDeviceMemory, getDeviceMemoryUsage());
   Logger::log(Logger::LogLevel::kBasic, kOutFmtOutputFileUsage,     getFileUsage());
-
-  // CUDA block and thread sizes
-  const std::string blockDims = Logger::formatMessage(kOutFmtCudaGridShapeFormat,
-                                                      cudaParameters.getSolverGridSize1D(),
-                                                      cudaParameters.getSolverBlockSize1D());
-
-  Logger::log(Logger::LogLevel::kFull, kOutFmtCudaSolverGridShape, blockDims.c_str());
-
-  const std::string gridDims = Logger::formatMessage(kOutFmtCudaGridShapeFormat,
-                                                     cudaParameters.getSamplerGridSize1D(),
-                                                     cudaParameters.getSamplerBlockSize1D());
-
-  Logger::log(Logger::LogLevel::kFull, kOutFmtCudaSamplerGridShape, gridDims.c_str());
 
   // Main simulation loop
   try
@@ -485,40 +474,28 @@ void KSpaceFirstOrderSolver::compute()
  */
 size_t KSpaceFirstOrderSolver::getHostMemoryUsage() const
 {
-  // Linux build
-  #ifdef __linux__
-    struct rusage memUsage;
-    getrusage(RUSAGE_SELF, &memUsage);
+  struct rusage memUsage;
+  getrusage(RUSAGE_SELF, &memUsage);
 
+  #ifdef __APPLE__
+    // ru_maxrss is in bytes on macOS.
+    return memUsage.ru_maxrss >> 20;
+  #else
+    // ru_maxrss is in kilobytes on Linux.
     return memUsage.ru_maxrss >> 10;
-  #endif
-
-  // Windows build
-  #ifdef _WIN64
-    HANDLE hProcess;
-    PROCESS_MEMORY_COUNTERS pmc;
-
-    hProcess = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
-                           FALSE,
-                           GetCurrentProcessId());
-
-    GetProcessMemoryInfo(hProcess, &pmc, sizeof(pmc));
-    CloseHandle(hProcess);
-
-    return pmc.PeakWorkingSetSize >> 20;
   #endif
 }// end of getHostMemoryUsage
 //----------------------------------------------------------------------------------------------------------------------
 
 /**
- * Get peak device memory usage.
+ * Get device memory usage. On Apple Silicon host and device share unified memory; this
+ * reports the bytes currently allocated on the Metal device.
  */
 size_t KSpaceFirstOrderSolver::getDeviceMemoryUsage() const
 {
-  size_t free, total;
-  cudaMemGetInfo(&free, &total);
+  MTL::Device* device = mParameters.getMetalParameters().getDevice();
 
-  return ((total - free) >> 20);
+  return (device) ? (device->currentAllocatedSize() >> 20) : 0;
 }// end of getDeviceMemoryUsage
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -644,10 +621,10 @@ void KSpaceFirstOrderSolver::printFullCodeNameAndLicense() const
   Logger::log(Logger::LogLevel::kBasic, kOutFmtSeparator);
 
   // OS detection
-  #ifdef __linux__
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtLinuxBuild);
-  #elif __APPLE__
+  #ifdef __APPLE__
     Logger::log(Logger::LogLevel::kBasic, kOutFmtMacOsBuild);
+  #elif defined(__linux__)
+    Logger::log(Logger::LogLevel::kBasic, kOutFmtLinuxBuild);
   #elif _WIN32
     Logger::log(Logger::LogLevel::kBasic, kOutFmtWindowsBuild);
   #endif
@@ -656,77 +633,25 @@ void KSpaceFirstOrderSolver::printFullCodeNameAndLicense() const
   #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
     Logger::log(Logger::LogLevel::kBasic, kOutFmtGnuCompiler, __VERSION__);
   #endif
+  #ifdef __clang__
+    Logger::log(Logger::LogLevel::kBasic, kOutFmtGnuCompiler, __VERSION__);
+  #endif
   #ifdef __INTEL_COMPILER
     Logger::log(Logger::LogLevel::kBasic, kOutFmtIntelCompiler, __INTEL_COMPILER);
-  #endif
-  #ifdef _MSC_VER
-	Logger::log(Logger::LogLevel::kBasic, kOutFmtVisualStudioCompiler, _MSC_VER);
   #endif
 
   // CPU detection
   Logger::log(Logger::LogLevel::kBasic, kOutFmtProcessorNameLeft, mParameters.getProcessorName().c_str());
 
-  // Default branch instruction set detection.
-  #if (defined (__AVX512F__))
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtAVX512);
-  #elif (defined (__AVX2__))
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtAVX2);
-  #elif (defined (__AVX__))
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtAVX);
-  #elif (defined (__SSE4_2__))
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtSSE42);
-  #elif (defined (__SSE4_1__))
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtSSE41);
-  #elif (defined (__SSE3__))
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtSSE3);
-  #elif (defined (__SSE2__))
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtSSE2);
-  #endif
-
   Logger::log(Logger::LogLevel::kBasic, kOutFmtSeparator);
 
-  // CUDA detection
-  int cudaRuntimeVersion;
-  if (cudaRuntimeGetVersion(&cudaRuntimeVersion) != cudaSuccess)
-  {
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtCudaRuntimeNA);
-  }
-  else
-  {
-    Logger::log(Logger::LogLevel::kBasic,
-                ((cudaRuntimeVersion / 1000) < 10) ? kOutFmtCudaRuntime : kOutFmtCudaRuntime10,
-                cudaRuntimeVersion / 1000, (cudaRuntimeVersion % 100) / 10);
-  }
+  // Metal device detection
+  const MetalParameters& metalParameters = mParameters.getMetalParameters();
 
-  int cudaDriverVersion;
-  cudaDriverGetVersion(&cudaDriverVersion);
+  Logger::log(Logger::LogLevel::kBasic, kOutFmtCudaDevice, metalParameters.getDeviceIdx());
   Logger::log(Logger::LogLevel::kBasic,
-              ((cudaDriverVersion / 1000) < 10) ? kOutFmtCudaDriver : kOutFmtCudaDriver10,
-              cudaDriverVersion / 1000, (cudaDriverVersion % 100) / 10);
-
-  const CudaParameters& cudaParameters = mParameters.getCudaParameters();
-  // No GPU was found
-  if (cudaParameters.getDeviceIdx() == CudaParameters::kDefaultDeviceIdx)
-  {
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtCudaDeviceInfoNA);
-  }
-  else
-  {
-    Logger::log(Logger::LogLevel::kBasic,
-                kOutFmtCudaCodeArch,
-                SolverCudaKernels<>::getCudaCodeVersion() / 10.f);
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtSeparator);
-    Logger::log(Logger::LogLevel::kBasic, kOutFmtCudaDevice, cudaParameters.getDeviceIdx());
-
-    Logger::log(Logger::LogLevel::kBasic,
-                kOutFmtCudaDeviceName,
-                cudaParameters.getDeviceName().c_str());
-
-    Logger::log(Logger::LogLevel::kBasic,
-                kOutFmtCudaCapability,
-                cudaParameters.getDeviceProperties().major,
-                cudaParameters.getDeviceProperties().minor);
-  }
+              kOutFmtCudaDeviceName,
+              metalParameters.getDeviceName().c_str());
 
   // Print license
   Logger::log(Logger::LogLevel::kBasic, kOutFmtLicense);
@@ -861,34 +786,34 @@ bool KSpaceFirstOrderSolver::isCheckpointInterruption() const
 /**
  * Initialize cuda FFT plans.
  */
-void KSpaceFirstOrderSolver::initializeCufftPlans()
+void KSpaceFirstOrderSolver::initializeFftPlans()
 {
   // Create real to complex plans
-  CufftComplexMatrix::createR2CFftPlanND(mParameters.getFullDimensionSizes());
+  FftComplexMatrix::createR2CFftPlanND(mParameters.getFullDimensionSizes());
 
   // create complex to real plans
-  CufftComplexMatrix::createC2RFftPlanND(mParameters.getFullDimensionSizes());
+  FftComplexMatrix::createC2RFftPlanND(mParameters.getFullDimensionSizes());
 
   // If necessary, create 1D shift plans.
   // In this case, the matrix has a bit bigger dimensions to be able to store shifted matrices.
   if (Parameters::getInstance().getStoreVelocityNonStaggeredRawFlag())
   {
     // X shifts
-    CufftComplexMatrix::createR2CFftPlan1DX(mParameters.getFullDimensionSizes());
-    CufftComplexMatrix::createC2RFftPlan1DX(mParameters.getFullDimensionSizes());
+    FftComplexMatrix::createR2CFftPlan1DX(mParameters.getFullDimensionSizes());
+    FftComplexMatrix::createC2RFftPlan1DX(mParameters.getFullDimensionSizes());
 
     // Y shifts
-    CufftComplexMatrix::createR2CFftPlan1DY(mParameters.getFullDimensionSizes());
-    CufftComplexMatrix::createC2RFftPlan1DY(mParameters.getFullDimensionSizes());
+    FftComplexMatrix::createR2CFftPlan1DY(mParameters.getFullDimensionSizes());
+    FftComplexMatrix::createC2RFftPlan1DY(mParameters.getFullDimensionSizes());
 
     // Z shifts
     if (mParameters.isSimulation3D())
     {
-      CufftComplexMatrix::createR2CFftPlan1DZ(mParameters.getFullDimensionSizes());
-      CufftComplexMatrix::createC2RFftPlan1DZ(mParameters.getFullDimensionSizes());
+      FftComplexMatrix::createR2CFftPlan1DZ(mParameters.getFullDimensionSizes());
+      FftComplexMatrix::createC2RFftPlan1DZ(mParameters.getFullDimensionSizes());
     }
   }// end u_non_staggered
-}// end of initializeCufftPlans
+}// end of initializeFftPlans
 //----------------------------------------------------------------------------------------------------------------------
 
 /**
@@ -1007,12 +932,7 @@ template<SD   simulationDimension,
          bool alphaCoefScalarFlag>
 void KSpaceFirstOrderSolver::computeMainLoop()
 {
-  // Templated CUDA solver class.
-  using SolverKernels = SolverCudaKernels<simulationDimension,
-                                          rho0ScalarFlag,
-                                          bOnAScalarFlag,
-                                          c0ScalarFlag,
-                                          alphaCoefScalarFlag>;
+  SolverMetalKernels& SolverKernels = *mSolverKernels;
 
   mActPercent = 0;
   // Set the actual progress percentage to correspond the time index after recovery
@@ -1026,10 +946,11 @@ void KSpaceFirstOrderSolver::computeMainLoop()
   // Progress header
   Logger::log(Logger::LogLevel::kBasic,kOutFmtSimulationHeader);
 
-  // Copy matrix data to the GPU
-  mMatrixContainer.copyMatricesToDevice();
-  // Copy matrix pointers to a GPU container
-  mMatrixContainer.copyContainerToDeveice();
+  // With unified memory the matrices are already visible to the GPU; refresh the address
+  // table in case a checkpoint restore recreated any matrices.
+  mMetalMatrixContainer.update(mMatrixContainer);
+
+  MetalComputeContext& computeContext = mParameters.getMetalParameters().getComputeContext();
 
   mIterationTime.start();
 
@@ -1037,6 +958,9 @@ void KSpaceFirstOrderSolver::computeMainLoop()
   while ((mParameters.getTimeIndex() < mParameters.getNt()) &&
          (!mParameters.isTimeToCheckpoint(mTotalTime)))
   {
+    // Drain autoreleased Metal objects every iteration.
+    ScopedAutoreleasePool autoreleasePool;
+
     const size_t timeIndex = mParameters.getTimeIndex();
 
     // Compute velocity
@@ -1048,7 +972,7 @@ void KSpaceFirstOrderSolver::computeMainLoop()
     // Add in the transducer source term (t = t1) to ux
     if (mParameters.getTransducerSourceFlag() > timeIndex)
     {
-      SolverKernels::addTransducerSource(mMatrixContainer);
+      SolverKernels.addTransducerSource(mMatrixContainer);
     }
 
     // Compute gradient of velocity
@@ -1057,11 +981,11 @@ void KSpaceFirstOrderSolver::computeMainLoop()
     // Compute density
     if (mParameters.getNonLinearFlag())
     {
-      SolverKernels::computeDensityNonlinear();
+      SolverKernels.computeDensityNonlinear();
     }
     else
     {
-      SolverKernels::computeDensityLinear();
+      SolverKernels.computeDensityLinear();
     }
 
     // Add in the source pressure term
@@ -1087,6 +1011,11 @@ void KSpaceFirstOrderSolver::computeMainLoop()
     }
 
     storeSensorData();
+
+    // Commit this time step's command buffer and wait for the GPU to finish it.
+    // (Simple serial mode; the 1-deep pipelined mode lands with the performance milestone.)
+    computeContext.commitAndWait();
+
     printStatistics();
 
     mParameters.incrementTimeIndex();
@@ -1107,6 +1036,9 @@ void KSpaceFirstOrderSolver::computeMainLoop()
  */
 void KSpaceFirstOrderSolver::postProcessing()
 {
+  // Make sure the GPU has finished all outstanding work before reading matrix data.
+  mParameters.getMetalParameters().getComputeContext().waitForAllWork();
+
   if (mParameters.getStorePressureFinalAllFlag())
   {
     RealMatrix& p = getRealMatrix(MI::kP);
@@ -1245,6 +1177,9 @@ void KSpaceFirstOrderSolver::writeOutputDataInfo()
  */
 void KSpaceFirstOrderSolver::writeCheckpointData()
 {
+  // Make sure the GPU has finished all outstanding work before reading matrix data.
+  mParameters.getMetalParameters().getComputeContext().waitForAllWork();
+
   // Create checkpoint file
   Hdf5File& checkpointFile = mParameters.getCheckpointFile();
   // If it happens and the file is opened (from the recovery, close it)
@@ -1350,13 +1285,13 @@ template<SD   simulationDimension,
          bool rho0ScalarFlag>
 void KSpaceFirstOrderSolver::computeVelocity()
 {
-  using SolverKernels = SolverCudaKernels<simulationDimension, rho0ScalarFlag>;
+  SolverMetalKernels& SolverKernels = *mSolverKernels;
 
   // fftn(p);
   getTempCufftX().computeR2CFftND(getRealMatrix(MI::kP));
 
   // bsxfun(@times, ddx_k_shift_pos, kappa .* pre_result) , for all 3 dims
-  SolverKernels::computePressureGradient();
+  SolverKernels.computePressureGradient();
 
   // ifftn(pre_result)
   getTempCufftX().computeC2RFftND(getRealMatrix(MI::kTemp1RealND));
@@ -1369,11 +1304,11 @@ void KSpaceFirstOrderSolver::computeVelocity()
   // bsxfun(@times, pml_x_sgx, bsxfun(@times, pml_x_sgx, ux_sgx) - dt .* rho0_sgx_inv .* (pre_result))
   if (mParameters.getNonUniformGridFlag())
   {
-    SolverKernels::computeVelocityHomogeneousNonuniform();
+    SolverKernels.computeVelocityHomogeneousNonuniform();
   }
   else
   {
-    SolverKernels::computeVelocityUniform();
+    SolverKernels.computeVelocityUniform();
   }
 }// end of computeVelocity
 //----------------------------------------------------------------------------------------------------------------------
@@ -1383,26 +1318,25 @@ void KSpaceFirstOrderSolver::computeVelocity()
  */
 void KSpaceFirstOrderSolver::computeShiftedVelocity()
 {
-  // Templated CUDA solver class - we pick the simplest one since the computation is the same for all cases.
-  using SolverKernels = SolverCudaKernels<>;
+  SolverMetalKernels& SolverKernels = *mSolverKernels;
 
-  CufftComplexMatrix& tempCufftShift = getTempCufftShift();
+  FftComplexMatrix& tempCufftShift = getTempCufftShift();
 
   // uxShifted
   tempCufftShift.computeR2CFft1DX(getRealMatrix(MI::kUxSgx));
-  SolverKernels::computeVelocityShiftInX();
+  SolverKernels.computeVelocityShiftInX();
   tempCufftShift.computeC2RFft1DX(getRealMatrix(MI::kUxShifted));
 
   // uyShifted
   tempCufftShift.computeR2CFft1DY(getRealMatrix(MI::kUySgy));
-  SolverKernels::computeVelocityShiftInY();
+  SolverKernels.computeVelocityShiftInY();
   tempCufftShift.computeC2RFft1DY(getRealMatrix(MI::kUyShifted));
 
   if (mParameters.isSimulation3D())
   {
     // uzShifted
     tempCufftShift.computeR2CFft1DZ(getRealMatrix(MI::kUzSgz));
-    SolverKernels::computeVelocityShiftInZ();
+    SolverKernels.computeVelocityShiftInZ();
     tempCufftShift.computeC2RFft1DZ(getRealMatrix(MI::kUzShifted));
   }
 }// end of computeShiftedVelocity
@@ -1414,7 +1348,7 @@ void KSpaceFirstOrderSolver::computeShiftedVelocity()
 template<SD simulationDimension>
 void KSpaceFirstOrderSolver::computeVelocityGradient()
 {
-  using SolverKernels = SolverCudaKernels<simulationDimension>;
+  SolverMetalKernels& SolverKernels = *mSolverKernels;
 
   getTempCufftX().computeR2CFftND(getRealMatrix(MI::kUxSgx));
   getTempCufftY().computeR2CFftND(getRealMatrix(MI::kUySgy));
@@ -1424,7 +1358,7 @@ void KSpaceFirstOrderSolver::computeVelocityGradient()
   }
 
   // Calculate velocity gradient on uniform grid
-  SolverKernels::computeVelocityGradient();
+  SolverKernels.computeVelocityGradient();
 
   getTempCufftX().computeC2RFftND(getRealMatrix(MI::kDuxdx));
   getTempCufftY().computeC2RFftND(getRealMatrix(MI::kDuydy));
@@ -1436,7 +1370,7 @@ void KSpaceFirstOrderSolver::computeVelocityGradient()
   // Non-uniform grid
   if (mParameters.getNonUniformGridFlag() != 0)
   {
-    SolverKernels::computeVelocityGradientShiftNonuniform();
+    SolverKernels.computeVelocityGradientShiftNonuniform();
   }// non-uniform grid
 }// end of computeVelocityGradient
 //----------------------------------------------------------------------------------------------------------------------
@@ -1451,17 +1385,13 @@ template<SD   simulationDimension,
          bool alphaCoefScalarFlag>
 void KSpaceFirstOrderSolver::computePressureNonlinear()
 {
-  using SolverKernels = SolverCudaKernels<simulationDimension,
-                                          rho0ScalarFlag,
-                                          bOnAScalarFlag,
-                                          c0ScalarFlag,
-                                          alphaCoefScalarFlag>;
+  SolverMetalKernels& SolverKernels = *mSolverKernels;
 
   switch (mParameters.getAbsorbingFlag())
   {
     case Parameters::AbsorptionType::kLossless:
     {
-      SolverKernels::sumPressureNonlinearLossless();
+      SolverKernels.sumPressureNonlinearLossless();
       break;
     }
 
@@ -1476,23 +1406,23 @@ void KSpaceFirstOrderSolver::computePressureNonlinear()
       RealMatrix& absorbEtaTerm = densitySum;
 
       // Compute three temporary sums in the new pressure formula, non-linear absorbing case.
-      SolverKernels::computePressureTermsNonlinearPowerLaw(densitySum, nonlinearTerm, velocityGradientSum);
+      SolverKernels.computePressureTermsNonlinearPowerLaw(densitySum, nonlinearTerm, velocityGradientSum);
 
       getTempCufftX().computeR2CFftND(velocityGradientSum);
       getTempCufftY().computeR2CFftND(densitySum);
 
-      SolverKernels::computeAbsorbtionTerm();
+      SolverKernels.computeAbsorbtionTerm();
 
       getTempCufftX().computeC2RFftND(absorbTauTerm);
       getTempCufftY().computeC2RFftND(absorbEtaTerm);
 
-      SolverKernels::sumPressureTermsNonlinearPowerLaw(nonlinearTerm, absorbTauTerm, absorbEtaTerm);
+      SolverKernels.sumPressureTermsNonlinearPowerLaw(nonlinearTerm, absorbTauTerm, absorbEtaTerm);
       break;
     }
 
     case Parameters::AbsorptionType::kStokes:
     {
-      SolverKernels::sumPressureNonlinearStokes();
+      SolverKernels.sumPressureNonlinearStokes();
       break;
     }
   }
@@ -1509,17 +1439,13 @@ template<SD   simulationDimension,
          bool alphaCoefScalarFlag>
 void KSpaceFirstOrderSolver::computePressureLinear()
 {
-  using SolverKernels = SolverCudaKernels<simulationDimension,
-                                          rho0ScalarFlag,
-                                          bOnAScalarFlag,
-                                          c0ScalarFlag,
-                                          alphaCoefScalarFlag>;
+  SolverMetalKernels& SolverKernels = *mSolverKernels;
 
   switch (mParameters.getAbsorbingFlag())
   {
     case Parameters::AbsorptionType::kLossless:
     {
-      SolverKernels::sumPressureLinearLossless();
+      SolverKernels.sumPressureLinearLossless();
       break;
     }
 
@@ -1531,24 +1457,24 @@ void KSpaceFirstOrderSolver::computePressureLinear()
       RealMatrix& absorbTauTerm        = getRealMatrix(MI::kTemp2RealND);
       RealMatrix& absorbEtaTerm        = getRealMatrix(MI::kTemp3RealND);
 
-      SolverKernels::computePressureTermsLinearPowerLaw(densitySum, velocityGradientTerm);
+      SolverKernels.computePressureTermsLinearPowerLaw(densitySum, velocityGradientTerm);
 
       // ifftn ( absorbNabla1 * fftn (rho0 * (duxdx + duydy + duzdz))
       getTempCufftX().computeR2CFftND(velocityGradientTerm);
       getTempCufftY().computeR2CFftND(densitySum);
 
-      SolverKernels::computeAbsorbtionTerm();
+      SolverKernels.computeAbsorbtionTerm();
 
       getTempCufftX().computeC2RFftND(absorbTauTerm);
       getTempCufftY().computeC2RFftND(absorbEtaTerm);
 
-      SolverKernels::sumPressureTermsLinearPowerLaw(absorbTauTerm, absorbEtaTerm, densitySum);
+      SolverKernels.sumPressureTermsLinearPowerLaw(absorbTauTerm, absorbEtaTerm, densitySum);
       break;
     }
 
     case Parameters::AbsorptionType::kStokes:
     {
-      SolverKernels::sumPressureLinearStokes();
+      SolverKernels.sumPressureLinearStokes();
       break;
     }
   }
@@ -1561,8 +1487,7 @@ void KSpaceFirstOrderSolver::computePressureLinear()
 template<SD simulationDimension>
 void KSpaceFirstOrderSolver::addPressureSource()
 {
-  // Templated CUDA solver class - nothing but simulation dimension is used
-  using SolverKernels = SolverCudaKernels<simulationDimension>;
+  SolverMetalKernels& SolverKernels = *mSolverKernels;
 
   size_t timeIndex = mParameters.getTimeIndex();
 
@@ -1570,7 +1495,7 @@ void KSpaceFirstOrderSolver::addPressureSource()
   {
     if (mParameters.getPressureSourceMode() != Parameters::SourceMode::kAdditive)
     { // Executed Dirichlet and AdditiveNoCorrection source
-      SolverKernels::addPressureSource(mMatrixContainer);
+      SolverKernels.addPressureSource(mMatrixContainer);
     }
     else
     { // Execute Additive source
@@ -1582,7 +1507,7 @@ void KSpaceFirstOrderSolver::addPressureSource()
                   mParameters.getPressureSourceMany());
 
       // Insert source
-      SolverKernels::addPressureScaledSource(scaledSource);
+      SolverKernels.addPressureScaledSource(scaledSource);
     }// Additive source
   }// apply source
 }// end of AddPressureSource
@@ -1593,8 +1518,7 @@ void KSpaceFirstOrderSolver::addPressureSource()
  */
 void KSpaceFirstOrderSolver::addVelocitySource()
 {
-  // Templated CUDA solver class - we pick the simplest one since the computation is the same for all cases.
-  using SolverKernels = SolverCudaKernels<>;
+  SolverMetalKernels& SolverKernels = *mSolverKernels;
 
   size_t timeIndex = mParameters.getTimeIndex();
 
@@ -1602,20 +1526,20 @@ void KSpaceFirstOrderSolver::addVelocitySource()
   { // Executed Dirichlet and AdditiveNoCorrection source
     if (mParameters.getVelocityXSourceFlag() > timeIndex)
     {
-      SolverKernels::addVelocitySource(getRealMatrix(MI::kUxSgx),
+      SolverKernels.addVelocitySource(getRealMatrix(MI::kUxSgx),
                                        getRealMatrix(MI::kVelocityXSourceInput),
                                        getIndexMatrix(MI::kVelocitySourceIndex));
     }
     if (mParameters.getVelocityYSourceFlag() > timeIndex)
     {
-      SolverKernels::addVelocitySource(getRealMatrix(MI::kUySgy),
+      SolverKernels.addVelocitySource(getRealMatrix(MI::kUySgy),
                                        getRealMatrix(MI::kVelocityYSourceInput),
                                        getIndexMatrix(MI::kVelocitySourceIndex));
     }
 
     if ((mParameters.isSimulation3D()) && (mParameters.getVelocityZSourceFlag() > timeIndex))
     {
-      SolverKernels::addVelocitySource(getRealMatrix(MI::kUzSgz),
+      SolverKernels.addVelocitySource(getRealMatrix(MI::kUzSgz),
                                        getRealMatrix(MI::kVelocityZSourceInput),
                                        getIndexMatrix(MI::kVelocitySourceIndex));
     }
@@ -1632,7 +1556,7 @@ void KSpaceFirstOrderSolver::addVelocitySource()
                   mParameters.getVelocitySourceMany());
 
       // Insert source
-      SolverKernels::addVelocityScaledSource(getRealMatrix(MI::kUxSgx), scaledSource);
+      SolverKernels.addVelocityScaledSource(getRealMatrix(MI::kUxSgx), scaledSource);
     }
 
     if (mParameters.getVelocityYSourceFlag() > timeIndex)
@@ -1643,7 +1567,7 @@ void KSpaceFirstOrderSolver::addVelocitySource()
                   mParameters.getVelocitySourceMany());
 
       // Insert source
-      SolverKernels::addVelocityScaledSource(getRealMatrix(MI::kUySgy), scaledSource);
+      SolverKernels.addVelocityScaledSource(getRealMatrix(MI::kUySgy), scaledSource);
     }
 
     if ((mParameters.isSimulation3D()) && (mParameters.getVelocityZSourceFlag() > timeIndex))
@@ -1654,7 +1578,7 @@ void KSpaceFirstOrderSolver::addVelocitySource()
                   mParameters.getVelocitySourceMany());
 
       // Insert source
-      SolverKernels::addVelocityScaledSource(getRealMatrix(MI::kUzSgz), scaledSource);
+      SolverKernels.addVelocityScaledSource(getRealMatrix(MI::kUzSgz), scaledSource);
     }
   }
 }// end of addVelocitySource
@@ -1668,17 +1592,16 @@ void KSpaceFirstOrderSolver::scaleSource(RealMatrix&        scaledSource,
                                          const IndexMatrix& sourceIndex,
                                          const size_t       manyFlag)
 {
-  // Templated CUDA solver class - we pick the simplest one since the computation is the same for all cases.
-  using SolverKernels = SolverCudaKernels<>;
+  SolverMetalKernels& SolverKernels = *mSolverKernels;
 
   // Zero source scaling matrix on GPU.
   scaledSource.zeroDeviceMatrix();
   // Inject source to scaling matrix
-  SolverKernels::insertSourceIntoScalingMatrix(scaledSource, sourceInput, sourceIndex, manyFlag);
+  SolverKernels.insertSourceIntoScalingMatrix(scaledSource, sourceInput, sourceIndex, manyFlag);
   // Compute FFT
   getTempCufftX().computeR2CFftND(scaledSource);
   // Calculate gradient
-  SolverKernels::computeSourceGradient(getTempCufftX(), getRealMatrix(MI::kSourceKappa));
+  SolverKernels.computeSourceGradient(getTempCufftX(), getRealMatrix(MI::kSourceKappa));
   // Compute iFFT
   getTempCufftX().computeC2RFftND(scaledSource);
 }// end of scaleSource
@@ -1693,17 +1616,16 @@ template<SD   simulationDimension,
          bool c0ScalarFlag>
 void KSpaceFirstOrderSolver::addInitialPressureSource()
 {
-  // Templated CUDA solver class.
-  using SolverKernels = SolverCudaKernels<simulationDimension, rho0ScalarFlag, bOnAScalarFlag, c0ScalarFlag>;
+  SolverMetalKernels& SolverKernels = *mSolverKernels;
 
   // Add the initial pressure to rho as a mass source
-  SolverKernels::addInitialPressureSource();
+  SolverKernels.addInitialPressureSource();
 
   // Compute u(t = t1 + dt/2) based on the assumption u(dt/2) = -u(-dt/2)
   // which forces u(t = t1) = 0
   getTempCufftX().computeR2CFftND(getRealMatrix(MI::kP));
 
-  SolverKernels::computePressureGradient();
+  SolverKernels.computePressureGradient();
 
   getTempCufftX().computeC2RFftND(getRealMatrix(MI::kUxSgx));
   getTempCufftY().computeC2RFftND(getRealMatrix(MI::kUySgy));
@@ -1714,11 +1636,11 @@ void KSpaceFirstOrderSolver::addInitialPressureSource()
 
   if (mParameters.getNonUniformGridFlag())
   { // Non-uniform grid, homogeneous
-    SolverKernels::computeInitialVelocityHomogeneousNonuniform();
+    SolverKernels.computeInitialVelocityHomogeneousNonuniform();
   }
   else
   { // Uniform grid, homogeneous
-    SolverKernels::computeInitialVelocityUniform();
+    SolverKernels.computeInitialVelocityUniform();
   }
 }// end of addInitialPressureSource
 //----------------------------------------------------------------------------------------------------------------------

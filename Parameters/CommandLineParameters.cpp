@@ -30,7 +30,7 @@
  */
 
 // Linux build
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
   #include <getopt.h>
 #endif
 
@@ -47,7 +47,7 @@
 #include <stdexcept>
 
 #include <Logger/Logger.h>
-#include <Parameters/CudaParameters.h>
+#include <Parameters/MetalParameters.h>
 #include <Parameters/CommandLineParameters.h>
 
 using std::string;
@@ -141,7 +141,7 @@ void CommandLineParameters::parseCommandLine(int argc, char** argv)
     kOutputFileName          = 'o',
     kPrintProgressInterval   = 'r',
     kNumberOfThreads         = 't',
-    kCudaDeviceIdx           = 'g',
+    kDeviceIdx           = 'g',
     kCompressionLevel        = 'c',
     kSamplingStartIndex      = 's',
 
@@ -299,12 +299,12 @@ void CommandLineParameters::parseCommandLine(int argc, char** argv)
       }
     #endif
 
-      case kCudaDeviceIdx:
+      case kDeviceIdx:
       {
         try
         {
-          mCudaDeviceIdx = std::stoi(optarg);
-          if (mCudaDeviceIdx < 0)
+          mDeviceIdx = std::stoi(optarg);
+          if (mDeviceIdx < 0)
           {
             throw std::invalid_argument("-g");
           }
@@ -573,7 +573,7 @@ void CommandLineParameters::parseCommandLine(int argc, char** argv)
           }
         #endif
 
-          case kCudaDeviceIdx:
+          case kDeviceIdx:
           {
             reportError(kErrFmtNoDeviceIndex);
             break;
@@ -690,7 +690,7 @@ CommandLineParameters::CommandLineParameters()
       mNumberOfThreads(1),
     #endif
 
-    mCudaDeviceIdx(CudaParameters::kDefaultDeviceIdx),
+    mDeviceIdx(MetalParameters::kDefaultDeviceIdx),
     mProgressPrintInterval(kDefaultProgressPrintInterval),
     mCompressionLevel(kDefaultCompressionLevel),
     mBenchmarkFlag (false), mBenchmarkTimeStepCount(0),

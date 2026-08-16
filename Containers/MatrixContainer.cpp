@@ -32,15 +32,13 @@
 #include <stdexcept>
 
 #include <Containers/MatrixContainer.h>
-#include <Containers/CudaMatrixContainer.cuh>
-
 #include <Parameters/Parameters.h>
 #include <Logger/Logger.h>
 
 #include <MatrixClasses/RealMatrix.h>
 #include <MatrixClasses/ComplexMatrix.h>
 #include <MatrixClasses/IndexMatrix.h>
-#include <MatrixClasses/CufftComplexMatrix.h>
+#include <MatrixClasses/FftComplexMatrix.h>
 
 //--------------------------------------------------------------------------------------------------------------------//
 //------------------------------------------------- Initialization ---------------------------------------------------//
@@ -519,7 +517,7 @@ void MatrixContainer::createMatrices()
 
       case MatrixType::kCufft:
       {
-        it.second.matrixPtr = new CufftComplexMatrix(it.second.dimensionSizes);
+        it.second.matrixPtr = new FftComplexMatrix(it.second.dimensionSizes);
         break;
       }
 
@@ -626,23 +624,6 @@ void MatrixContainer::copyMatricesFromDevice()
     it.second.matrixPtr->copyFromDevice();
   }
 }// end of copyAllMatricesFromGPU
-//----------------------------------------------------------------------------------------------------------------------
-
-/**
- * Copy device pointers to the CudaMatrixContainer and upload the container to the CUDA constant memory.
- */
-void MatrixContainer::copyContainerToDeveice()
-{
-  // Host copy of the container to be populated and then uploaded to the Device.
-  CudaMatrixContainer<MatrixContainer::getMatrixIdxCount()> cudaMatrixContainer;
-
-  for (const auto& it : mContainer)
-  {
-    cudaMatrixContainer.copyMatrixRecord(it.first, it.second);
-  }
-
-  cudaMatrixContainer.copyToDevice();
- }// end of copyContainerToDeveice
 //----------------------------------------------------------------------------------------------------------------------
 
 //--------------------------------------------------------------------------------------------------------------------//

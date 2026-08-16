@@ -32,9 +32,9 @@
 #ifndef INDEX_OUTPUT_STREAM_H
 #define INDEX_OUTPUT_STREAM_H
 
-#include <cuda_runtime.h>
-
 #include <OutputStreams/BaseOutputStream.h>
+
+namespace MTL { class CommandBuffer; }
 
 /**
  * @class   IndexOutputStream
@@ -113,7 +113,8 @@ class IndexOutputStream : public BaseOutputStream
     size_t mSampledTimeStep;
 
     /// Has the sampling finished?
-    cudaEvent_t mEventSamplingFinished;
+    /// Command buffer whose completion marks the last sampling as finished (retained), or nullptr.
+    MTL::CommandBuffer* mSamplingCommandBuffer;
 };// end of IndexOutputStream
 //----------------------------------------------------------------------------------------------------------------------
 
