@@ -42,11 +42,14 @@ NS_ASSUME_NONNULL_BEGIN
 /// Initial pressure (float32, nx*ny*nz), or nil.
 @property (nonatomic, strong, nullable) NSData *p0Field;
 
-/// Time-varying pressure source: 1-based uint64 linear indices + a shared float32 signal.
+/// Time-varying pressure source: 1-based uint64 linear indices + a float32 signal. With
+/// pressureSourceMany the signal holds one series per source point (point-major per step).
 @property (nonatomic, strong, nullable) NSData *pressureSourceIndices;
 @property (nonatomic, strong, nullable) NSData *pressureSourceSignal;
 /// 0 dirichlet, 1 additive-no-correction, 2 additive.
 @property (nonatomic) uint32_t pressureSourceMode;
+/// One signal per source point (enables per-point aperture tapering).
+@property (nonatomic) BOOL pressureSourceMany;
 
 @end
 

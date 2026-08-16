@@ -30,6 +30,9 @@ struct SourceConfig: Codable, Equatable, Identifiable {
     var position: SIMD3<Float> = SIMD3(0.5, 0.5, 0.25)
     /// Radius in grid cells.
     var radius: Double = 4
+    /// Gaussian smoothing sigma in cells (edge softness of the ball; z-thickness of the
+    /// disc). Lower values sharpen the source but reintroduce axis-streak artifacts.
+    var smoothing: Double = 1.5
     /// Pa for pressure sources.
     var amplitude: Double = 1e5
     /// MHz, tone-burst sources only.
@@ -115,11 +118,16 @@ extension SimConfig {
             config.alphaCoeff = Float(layers[0].alpha)
         }
 
-        // Sources.
+        // Sources. Both kinds are band-limited before injection: a hard-edged (let alone
+        // 1-cell) source is a spectral delta on the Fourier grid and produces sinc side
+        // lobes streaking along the axes (MATLAB k-Wave smooths p0 by default for the same
+        // reason). p0 balls get a Gaussian profile; disc signals get a raised-cosine
+        // aperture taper via per-point signals.
         var p0: [Float]? = nil
         var pressureIndices: [UInt64] = []
         var pressureSignal: [Float] = []
         var pressureAdditive = true
+        var pressureMany = false
 
         for source in sources {
             let center = SIMD3<Int>(Int(source.position.x * Float(n - 1)),
@@ -128,17 +136,30 @@ extension SimConfig {
             switch source.kind {
             case .pressureBall:
                 if p0 == nil { p0 = [Float](repeating: 0, count: cellCount) }
-                Self.stampBall(into: &p0!, n: n, center: center,
-                               radius: source.radius, value: Float(source.amplitude))
+                Self.stampGaussianBall(into: &p0!, n: n, center: center,
+                                       radius: source.radius,
+                                       sigma: max(source.smoothing, 0.5),
+                                       value: Float(source.amplitude))
             case .toneBurstDisc:
                 // Only the first tone-burst source drives the shared signal (k-Wave has one
                 // pressure-source signal); its disc spans the plane z = center.z.
                 guard pressureIndices.isEmpty else { continue }
-                pressureIndices = Self.discIndices(n: n, center: center, radius: source.radius)
-                pressureSignal = Self.toneBurst(frequencyMHz: source.frequencyMHz,
-                                                cycles: source.cycles,
-                                                amplitude: source.amplitude,
-                                                dt: dt, maxSteps: min(nt, 4000))
+                let disc = Self.taperedDisc(n: n, center: center, radius: source.radius,
+                                            sigmaZ: max(source.smoothing, 0.5))
+                guard !disc.isEmpty else { continue }
+                pressureIndices = disc.map(\.index)
+                let base = Self.toneBurst(frequencyMHz: source.frequencyMHz,
+                                          cycles: source.cycles,
+                                          amplitude: source.amplitude,
+                                          dt: dt, maxSteps: min(nt, 4000))
+                // Point-major per step: signal[point + nPoints * step].
+                pressureSignal = [Float](repeating: 0, count: disc.count * base.count)
+                for step in 0..<base.count {
+                    for (point, element) in disc.enumerated() {
+                        pressureSignal[point + disc.count * step] = base[step] * element.weight
+                    }
+                }
+                pressureMany = true
                 pressureAdditive = source.additive
             }
         }
@@ -148,6 +169,7 @@ extension SimConfig {
             config.pressureSourceIndices = pressureIndices.withUnsafeBufferPointer { Data(buffer: $0) }
             config.pressureSourceSignal = pressureSignal.withUnsafeBufferPointer { Data(buffer: $0) }
             config.pressureSourceMode = pressureAdditive ? 2 : 0
+            config.pressureSourceMany = pressureMany
         }
         return config
     }
@@ -188,45 +210,61 @@ extension SimConfig {
         return (data(c0), data(rho0), data(rho0Sgz), data(alpha))
     }
 
-    static func stampBall(into field: inout [Float], n: Int, center: SIMD3<Int>,
-                          radius: Double, value: Float) {
-        let r = Int(radius.rounded(.up))
-        let r2 = radius * radius
-        for dz in -r...r {
+    /// Stamp a band-limited pressure ball: a flat core of `radius` cells with a Gaussian
+    /// skirt of the given sigma (edge softness), truncated at radius + 5 sigma. A binary
+    /// ball puts energy at all spatial frequencies and rings along the grid axes.
+    static func stampGaussianBall(into field: inout [Float], n: Int, center: SIMD3<Int>,
+                                  radius: Double, sigma: Double, value: Float) {
+        let cutoff = Int((radius + 5 * sigma).rounded(.up))
+        let twoSigma2 = 2 * sigma * sigma
+        for dz in -cutoff...cutoff {
             let z = center.z + dz
             guard z >= 0 && z < n else { continue }
+            for dy in -cutoff...cutoff {
+                let y = center.y + dy
+                guard y >= 0 && y < n else { continue }
+                for dxi in -cutoff...cutoff {
+                    let x = center.x + dxi
+                    guard x >= 0 && x < n else { continue }
+                    let distance = Double(dxi * dxi + dy * dy + dz * dz).squareRoot()
+                    let overshoot = Swift.max(distance - radius, 0)
+                    let contribution = value * Float(exp(-overshoot * overshoot / twoSigma2))
+                    let index = x + n * (y + n * z)
+                    // max keeps the amplitude slider meaning "peak" when sources overlap.
+                    field[index] = Swift.max(field[index], contribution)
+                }
+            }
+        }
+    }
+
+    /// Disc source points centered on the plane z = center.z: raised-cosine aperture taper
+    /// in-plane (weight 1 at the center, smoothly 0 at the rim) and a Gaussian profile of
+    /// the given sigma across z, so the aperture is band-limited in all three dimensions -
+    /// a single-cell-thick driven plane is a spatial delta in z and streaks along that axis.
+    static func taperedDisc(n: Int, center: SIMD3<Int>, radius: Double,
+                            sigmaZ: Double) -> [(index: UInt64, weight: Float)] {
+        var disc: [(index: UInt64, weight: Float)] = []
+        let r = Int(radius.rounded(.up))
+        let zCutoff = Int((3 * sigmaZ).rounded(.up))
+        let twoSigmaZ2 = 2 * sigmaZ * sigmaZ
+        for dz in -zCutoff...zCutoff {
+            let z = center.z + dz
+            guard z >= 0 && z < n else { continue }
+            let zWeight = exp(-Double(dz * dz) / twoSigmaZ2)
             for dy in -r...r {
                 let y = center.y + dy
                 guard y >= 0 && y < n else { continue }
                 for dxi in -r...r {
                     let x = center.x + dxi
                     guard x >= 0 && x < n else { continue }
-                    if Double(dxi * dxi + dy * dy + dz * dz) <= r2 {
-                        field[x + n * (y + n * z)] = value
-                    }
+                    let distance = Double(dxi * dxi + dy * dy).squareRoot()
+                    guard distance <= radius else { continue }
+                    let radial = 0.5 * (1 + cos(.pi * distance / max(radius, 1e-9)))
+                    disc.append((UInt64(1 + x + n * (y + n * z)), Float(radial * zWeight)))
                 }
             }
         }
-    }
-
-    /// 1-based linear indices of a disc in the plane z = center.z.
-    static func discIndices(n: Int, center: SIMD3<Int>, radius: Double) -> [UInt64] {
-        var indices: [UInt64] = []
-        let r = Int(radius.rounded(.up))
-        let r2 = radius * radius
-        let z = min(max(center.z, 0), n - 1)
-        for dy in -r...r {
-            let y = center.y + dy
-            guard y >= 0 && y < n else { continue }
-            for dxi in -r...r {
-                let x = center.x + dxi
-                guard x >= 0 && x < n else { continue }
-                if Double(dxi * dxi + dy * dy) <= r2 {
-                    indices.append(UInt64(1 + x + n * (y + n * z)))
-                }
-            }
-        }
-        return indices.sorted()
+        return disc.sorted { $0.index < $1.index }
     }
 
     static func toneBurst(frequencyMHz: Double, cycles: Double, amplitude: Double,

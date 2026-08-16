@@ -42,6 +42,7 @@ struct SidebarView: View {
                             ForEach(SourceKind.allCases, id: \.self) { Text($0.rawValue) }
                         }
                         sliderRow("Radius", value: $source.radius, range: 1...20, unit: "cells")
+                        sliderRow("Smoothing σ", value: $source.smoothing, range: 0.5...6, unit: "cells")
                         logSliderRow("Amplitude", value: $source.amplitude, range: 1e3...1e7, unit: "Pa")
                         if source.kind == .toneBurstDisc {
                             sliderRow("Frequency", value: $source.frequencyMHz, range: 0.2...5, unit: "MHz")

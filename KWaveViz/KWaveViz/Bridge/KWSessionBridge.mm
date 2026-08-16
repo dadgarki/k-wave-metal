@@ -77,7 +77,7 @@ static std::vector<T> vectorFromData(NSData *_Nullable data)
   description.pressureSource.indices = vectorFromData<size_t>(config.pressureSourceIndices);
   description.pressureSource.signal  = vectorFromData<float>(config.pressureSourceSignal);
   description.pressureSource.mode    = config.pressureSourceMode;
-  description.pressureSource.many    = false;
+  description.pressureSource.many    = config.pressureSourceMany;
 
   try
   {
