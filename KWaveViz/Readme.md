@@ -16,8 +16,14 @@ open KWaveViz.xcodeproj
 ```
 
 In Xcode: select the KWaveViz target → Signing & Capabilities → choose your team, then run
-on your iPad (or an iPad Simulator — the Simulator executes Metal on the Mac GPU, so the
-whole app works there too, just slower than a real device for large grids).
+on your iPad.
+
+**The Simulator runs the UI but cannot run the solver.** The Simulator's Metal layer caps
+shaders at 31 buffer bindings and flattens argument buffers, counting each of the solver's
+66 matrix pointers as a separate binding — every solver pipeline is rejected with "only 31
+buffers are supported in the simulator". VkFFT plan compilation and the renderer do work
+there, so the Simulator is useful for UI work; the app detects the condition and shows
+"Simulation failed" instead of stepping. Physics requires a physical iPad (M1 or newer).
 
 ## First-run checklist (things worth verifying on hardware)
 

@@ -41,6 +41,7 @@ final class SimulationController {
 
     private var bridge: KWSessionBridge?
     private var batchSize = 4
+    private var batchCounter = 0
     private var stats = SimStats()
 
     /// Target wall time per batch; keeps the field refreshing ~10x/s while the camera
@@ -107,6 +108,7 @@ final class SimulationController {
             let sessionConfig = config.makeSessionConfig()
             let newBridge = try KWSessionBridge(config: sessionConfig, accumulatePMax: true)
             bridge = newBridge
+            NSLog("KWaveViz: session ready, grid %d^3, dt %.3g", config.gridSize, config.dt)
             batchSize = 4
             stats.gridSize = config.gridSize
             stats.currentStep = 0
@@ -123,6 +125,15 @@ final class SimulationController {
         let started = CFAbsoluteTimeGetCurrent()
         let executed = bridge.step(by: UInt(batchSize))
         let elapsed = max(CFAbsoluteTimeGetCurrent() - started, 1e-4)
+
+        // Zero steps without being finished means the solver threw (e.g. the iOS
+        // Simulator's 31-buffer shader limit rejects the solver pipelines): stop retrying.
+        if executed == 0 && !bridge.isFinished {
+            NSLog("KWaveViz: solver cannot step on this device - stopping")
+            publish(state: .failed)
+            condition.lock(); shouldRun = false; condition.unlock()
+            return
+        }
 
         presenter.publish(bridge: bridge)
 
@@ -141,6 +152,14 @@ final class SimulationController {
 
         let thermal = ProcessInfo.processInfo.thermalState
         if thermal == .serious || thermal == .critical { batchSize = max(batchSize / 2, 1) }
+
+        batchCounter += 1
+        if batchCounter % 20 == 1 {
+            let n = Int(bridge.gridDims.x)
+            let center = bridge.pressureHostPointer[(n / 2) + n * ((n / 2) + n * (n / 2))]
+            NSLog("KWaveViz: step %lu, %.0f steps/s, p(center)=%.4g",
+                  bridge.currentStep, stepsPerSecond, center)
+        }
 
         stats.state = .running
         stats.stepsPerSecond = stepsPerSecond

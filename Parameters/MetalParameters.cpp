@@ -174,10 +174,27 @@ std::string MetalParameters::getDeviceName() const
 void MetalParameters::selectDevice(const int deviceIdx)
 {
   // Re-entrant calls (library embeddings creating several sessions per process) reuse the
-  // existing device, queue, library and compute context.
-  if (mDevice)
+  // existing device, queue, library and compute context. Guard on the LAST thing this
+  // routine creates, so a failed earlier attempt is retried from scratch rather than
+  // half-reused.
+  if (mComputeContext)
   {
     return;
+  }
+  if (mDevice)
+  {
+    mDevice->release();
+    mDevice = nullptr;
+  }
+  if (mCommandQueue)
+  {
+    mCommandQueue->release();
+    mCommandQueue = nullptr;
+  }
+  if (mLibrary)
+  {
+    mLibrary->release();
+    mLibrary = nullptr;
   }
 
   if (deviceIdx == kDefaultDeviceIdx)
@@ -213,11 +230,19 @@ void MetalParameters::selectDevice(const int deviceIdx)
 #endif
   }
 
+#if defined(TARGET_OS_SIMULATOR) && TARGET_OS_SIMULATOR
+  // The iOS Simulator's Metal device advertises a restricted feature family regardless of
+  // the host GPU; skip the gate (the simulator translates onto the Mac GPU, which is
+  // Apple7+ on every machine that can run this Xcode).
+#else
   if (!mDevice->supportsFamily(MTL::GPUFamilyApple7))
   {
+    mDevice->release();
+    mDevice = nullptr;
     throw std::runtime_error("The Metal device does not support the required feature set "
                              "(Apple7 GPU family, i.e., Apple M1 or newer).");
   }
+#endif
 
   mCommandQueue = mDevice->newCommandQueue();
   if (!mCommandQueue)

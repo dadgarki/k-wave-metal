@@ -36,6 +36,10 @@ final class SimulationStore {
         }
         controller.start()
         controller.apply(config: config)
+        // Headless smoke-test hook: KWVIZ_AUTORUN starts the simulation immediately.
+        if ProcessInfo.processInfo.environment["KWVIZ_AUTORUN"] != nil {
+            isRunning = true
+        }
     }
 
     func reset() {
