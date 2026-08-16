@@ -24,7 +24,9 @@ kernel void kwviz_uploadField(const device float*         field   [[buffer(0)]],
   if (gid.x >= params.dims.x || gid.y >= params.dims.y || gid.z >= params.dims.z) return;
 
   const uint index = gid.x + params.dims.x * (gid.y + params.dims.y * gid.z);
-  out.write(float4(field[index], 0.0f, 0.0f, 0.0f), gid);
+  float value = field[index];
+  if (value < -1.0e30f) value = 0.0f;   // pMax sentinel for untouched cells
+  out.write(float4(value, 0.0f, 0.0f, 0.0f), gid);
 }
 
 /// Project the running |pMax| along z into a 2D map (for the focusing thumbnail).
@@ -176,7 +178,9 @@ fragment float4 kwviz_volumeFrag(KwvizVolumeVarying      in       [[stage_in]],
                                 ? pmax.sample(volumeSampler, planePos).r
                                 : field.sample(volumeSampler, planePos).r;
       float4 planeSample = kwviz_transfer(value, uniforms.gain, 1.0f, 1.0f, colormap, lutSampler);
-      planeSample.a = max(planeSample.a, 0.85f);       // slices are near-opaque
+      // Zero pressure stays (almost) transparent: opacity follows the signal, with a faint
+      // floor so the plane itself remains visible for spatial context.
+      planeSample.a = mix(0.05f, 0.92f, planeSample.a);
       kwviz_composite(accum, planeSample);
       nextPlane++;
     }
@@ -205,7 +209,7 @@ fragment float4 kwviz_volumeFrag(KwvizVolumeVarying      in       [[stage_in]],
                               ? pmax.sample(volumeSampler, planePos).r
                               : field.sample(volumeSampler, planePos).r;
     float4 planeSample = kwviz_transfer(value, uniforms.gain, 1.0f, 1.0f, colormap, lutSampler);
-    planeSample.a = max(planeSample.a, 0.85f);
+    planeSample.a = mix(0.05f, 0.92f, planeSample.a);
     kwviz_composite(accum, planeSample);
     nextPlane++;
   }

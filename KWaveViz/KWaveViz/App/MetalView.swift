@@ -45,6 +45,8 @@ struct MetalView: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.mode = mode
         coordinator.renderer.display = store.config.display
+        coordinator.renderer.referencePressure =
+            Float(store.config.sources.map(\.amplitude).max() ?? 1e5)
         coordinator.renderer.sourceMarkers = store.config.sources.map(\.position)
         coordinator.renderer.probeMarker = store.probePosition
     }

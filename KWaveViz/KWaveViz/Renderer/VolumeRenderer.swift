@@ -14,6 +14,9 @@ final class VolumeRenderer: NSObject, MTKViewDelegate {
     private let presenter: FieldPresenter
     var camera = Camera()
     var display = DisplayConfig()
+    /// Reference pressure [Pa] the transfer function normalizes against (max source
+    /// amplitude); gain then spans +-40 dB around it instead of saturating on raw Pascals.
+    var referencePressure: Float = 1e5
     /// Normalized source positions to draw as proxies.
     var sourceMarkers: [SIMD3<Float>] = []
     /// Normalized probe position (when set).
@@ -136,7 +139,7 @@ final class VolumeRenderer: NSObject, MTKViewDelegate {
             modelViewProjectionInverse: viewProjection.inverse,
             cameraPosition: camera.position,
             sliceOffsets: slices,
-            gain: Float(display.gain),
+            gain: Float(display.gain) / max(referencePressure, 1e-6),
             gamma: Float(display.gamma),
             density: Float(display.density),
             showPMax: display.showPMax ? 1 : 0,
