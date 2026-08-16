@@ -61,6 +61,7 @@ void MetalMatrixContainer::create(MatrixContainer& matrixContainer)
 
   update(matrixContainer);
 
+  metalParams.getComputeContext().setKernelContextBuffer(mContextBuffer);
   metalParams.getComputeContext().setEncoderBootstrap(
     [this](MTL::ComputeCommandEncoder* encoder) { bootstrapEncoder(encoder); });
 }// end of create

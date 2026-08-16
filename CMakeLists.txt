@@ -93,6 +93,7 @@ add_executable(kspaceFirstOrder-Metal
     MatrixClasses/FftComplexMatrix.cpp
     MatrixClasses/IndexMatrix.cpp
     MatrixClasses/RealMatrix.cpp
+    MatrixClasses/VkFftBackend.cpp
     OutputStreams/BaseOutputStream.cpp
     OutputStreams/CuboidOutputStream.cpp
     OutputStreams/IndexOutputStream.cpp
@@ -101,12 +102,12 @@ add_executable(kspaceFirstOrder-Metal
     Parameters/CommandLineParameters.cpp
     Parameters/MetalParameters.cpp
     Parameters/Parameters.cpp
-    Utils/MetalCppImpl.cpp
     ${METALLIB_C})
 
 target_include_directories(kspaceFirstOrder-Metal PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/third_party/metal-cpp
+    ${CMAKE_SOURCE_DIR}/third_party/VkFFT/vkFFT
     ${HDF5_ROOT}/include
     ${ZLIB_ROOT}/include)
 
@@ -127,6 +128,34 @@ target_link_libraries(kspaceFirstOrder-Metal PRIVATE
 set_target_properties(kspaceFirstOrder-Metal PROPERTIES
     BUILD_RPATH   "${HDF5_ROOT}/lib;${ZLIB_ROOT}/lib"
     INSTALL_RPATH "${HDF5_ROOT}/lib;${ZLIB_ROOT}/lib")
+
+# ------------------------------------------------ FFT backend spike -------------------------------------------------
+# Standalone spike comparing VkFFT-Metal and MPSGraph FFT against an FFTW host reference.
+# Built on demand: cmake --build build --target fft-spike
+
+set(FFTW_ROOT ${HOMEBREW_PREFIX}/opt/fftw)
+if(EXISTS ${FFTW_ROOT}/include/fftw3.h)
+  enable_language(OBJCXX)
+  add_executable(fft-spike EXCLUDE_FROM_ALL
+      tests/fft-spike/fft_spike.cpp
+      tests/fft-spike/mps_fft.mm)
+  target_include_directories(fft-spike PRIVATE
+      ${CMAKE_SOURCE_DIR}/tests/fft-spike
+      ${CMAKE_SOURCE_DIR}/third_party/VkFFT/vkFFT
+      ${CMAKE_SOURCE_DIR}/third_party/metal-cpp
+      ${FFTW_ROOT}/include)
+  target_link_directories(fft-spike PRIVATE ${FFTW_ROOT}/lib)
+  target_link_libraries(fft-spike PRIVATE
+      "-framework Metal"
+      "-framework Foundation"
+      "-framework QuartzCore"
+      "-framework MetalPerformanceShaders"
+      "-framework MetalPerformanceShadersGraph"
+      fftw3f)
+  target_compile_options(fft-spike PRIVATE -O2 -fno-objc-arc)
+  set_target_properties(fft-spike PROPERTIES
+      BUILD_RPATH "${FFTW_ROOT}/lib")
+endif()
 
 # Optional OpenMP (host-side preprocessing loops only).
 if(EXISTS ${OMP_ROOT}/lib/libomp.dylib)

@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/Users/ehsan/source/repos/k-wave-toolbox/kspaceFirstOrder-Metal/build-kernels/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

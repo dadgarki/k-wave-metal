@@ -73,6 +73,15 @@ class MetalComputeContext
       mEncoderBootstrap = std::move(bootstrap);
     }
 
+    /**
+     * @brief Set/get the KernelContext buffer solver dispatches bind at index 0.
+     * @details The FFT library rebinds buffer slots on the shared encoder, so every solver
+     *          dispatch re-binds this buffer rather than relying on the encoder bootstrap.
+     */
+    void setKernelContextBuffer(MTL::Buffer* buffer) { mKernelContextBuffer = buffer; }
+    /// Get the KernelContext buffer (may be nullptr before the container is created).
+    MTL::Buffer* getKernelContextBuffer() const      { return mKernelContextBuffer; }
+
   private:
     /// Throw std::runtime_error if the command buffer finished with an error.
     static void checkCommandBufferError(MTL::CommandBuffer* commandBuffer);
@@ -85,6 +94,8 @@ class MetalComputeContext
     MTL::ComputeCommandEncoder* mEncoder        = nullptr;
     /// Most recently committed command buffer (retained), or nullptr.
     MTL::CommandBuffer*         mLastCommitted  = nullptr;
+    /// KernelContext buffer bound at index 0 of every solver dispatch, not owned.
+    MTL::Buffer*                mKernelContextBuffer = nullptr;
     /// Per-encoder bootstrap hook.
     std::function<void(MTL::ComputeCommandEncoder*)> mEncoderBootstrap;
 };// end of MetalComputeContext

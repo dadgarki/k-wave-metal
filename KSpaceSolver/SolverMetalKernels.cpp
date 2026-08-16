@@ -442,10 +442,13 @@ void SolverMetalKernels::dispatch1D(const KernelId kernelId,
 {
   if (nThreads == 0) return;
 
+  MetalComputeContext&        context  = mMetalParams.getComputeContext();
   MTL::ComputePipelineState*  pipeline = pso(kernelId);
-  MTL::ComputeCommandEncoder* encoder  = mMetalParams.getComputeContext().encoder();
+  MTL::ComputeCommandEncoder* encoder  = context.encoder();
 
   encoder->setComputePipelineState(pipeline);
+  // Re-bind the KernelContext each dispatch - the FFT library rebinds slots on this encoder.
+  encoder->setBuffer(context.getKernelContextBuffer(), 0, 0);
 
   NS::UInteger bufferIndex = 1;
   for (MTL::Buffer* buffer : buffers)

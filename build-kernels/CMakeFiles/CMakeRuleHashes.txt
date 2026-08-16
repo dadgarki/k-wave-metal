@@ -1,0 +1,5 @@
+# Hashes of file build rules.
+ba92f45e67e6c71153d034ae661bdc01 OutputStreamKernels.air
+88e54c23109a7b8c51292951e458a12b SolverKernels.air
+54ef190bd7c732164f8c85441df03b6c kspaceKernels.metallib
+f68e8680399875684ba82f3e1be36512 kspaceKernels_metallib.c

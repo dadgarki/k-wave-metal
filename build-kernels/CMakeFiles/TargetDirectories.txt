@@ -1,0 +1,4 @@
+/Users/ehsan/source/repos/k-wave-toolbox/kspaceFirstOrder-Metal/build-kernels/CMakeFiles/kspaceFirstOrder-Metal.dir
+/Users/ehsan/source/repos/k-wave-toolbox/kspaceFirstOrder-Metal/build-kernels/CMakeFiles/fft-spike.dir
+/Users/ehsan/source/repos/k-wave-toolbox/kspaceFirstOrder-Metal/build-kernels/CMakeFiles/edit_cache.dir
+/Users/ehsan/source/repos/k-wave-toolbox/kspaceFirstOrder-Metal/build-kernels/CMakeFiles/rebuild_cache.dir

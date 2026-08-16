@@ -13,6 +13,7 @@
 
 #include <MatrixClasses/FftComplexMatrix.h>
 #include <MatrixClasses/RealMatrix.h>
+#include <MatrixClasses/VkFftBackend.h>
 #include <Parameters/Parameters.h>
 
 //--------------------------------------------------------------------------------------------------------------------//
@@ -163,8 +164,9 @@ void FftComplexMatrix::ensureBackend()
 {
   if (!sBackend)
   {
-    // The concrete backend (VkFFT-Metal or MPSGraph) is wired in during the FFT milestone.
-    throw std::runtime_error("No GPU FFT backend is available in this build yet.");
+    // VkFFT's Metal backend, chosen by the M2 spike (beats MPSGraph on correctness across
+    // odd/non-pow2 shapes and on speed at every tested size).
+    sBackend.reset(new VkFftBackend());
   }
 }// end of ensureBackend
 //----------------------------------------------------------------------------------------------------------------------
