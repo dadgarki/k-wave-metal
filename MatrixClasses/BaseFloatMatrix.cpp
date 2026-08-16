@@ -58,12 +58,14 @@ void BaseFloatMatrix::zeroMatrix()
 //----------------------------------------------------------------------------------------------------------------------
 
 /**
- * Zero all allocated elements on device. With shared storage this is the same memory as the
- * host data; callers only invoke this while the GPU is idle.
+ * Zero all allocated elements on device, in command-stream order (the CUDA version used
+ * cudaMemset on the default stream; a host-side memset would run before the GPU executes
+ * this time step's earlier kernels that share the buffer).
  */
 void BaseFloatMatrix::zeroDeviceMatrix()
 {
-  zeroMatrix();
+  Parameters::getInstance().getMetalParameters().getComputeContext()
+    .fillWithZeros(mBuffer, mCapacity * sizeof(float));
 }// end of zeroDeviceMatrix
 //----------------------------------------------------------------------------------------------------------------------
 

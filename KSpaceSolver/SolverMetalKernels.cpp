@@ -69,7 +69,10 @@ SolverMetalKernels::SolverMetalKernels(MetalParameters& metalParams)
   mRho0ScalarFlag      = params.getRho0ScalarFlag();
   mBOnAScalarFlag      = params.getBOnAScalarFlag();
   mC0ScalarFlag        = params.getC0ScalarFlag();
-  mAlphaCoefScalarFlag = params.getAlphaCoeffScalarFlag();
+  // The absorb tau/eta values depend on c0, so they are matrices whenever c0 is
+  // heterogeneous even if alpha_coeff itself is scalar - mirroring the alpha-flag remap in
+  // the sComputeMainLoopImp dispatch table (c0 == false && alpha == true -> alpha = false).
+  mAlphaCoefScalarFlag = params.getAlphaCoeffScalarFlag() && params.getC0ScalarFlag();
 
   mNElements        = params.getFullDimensionSizes().nElements();
   mNElementsComplex = params.getReducedDimensionSizes().nElements();

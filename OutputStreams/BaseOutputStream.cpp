@@ -82,6 +82,10 @@ void BaseOutputStream::postProcess()
                                          Parameters::getInstance().getSamplingStartTimeIndex());
 
       OutputStreamsMetalKernels::postProcessingRms(mBuffer, scalingCoeff, mBufferSize);
+
+      // The caller reads the buffer right after this call (unified memory), so the encoded
+      // kernel must have finished - unlike CUDA's synchronous default-stream semantics.
+      Parameters::getInstance().getMetalParameters().getComputeContext().commitAndWait();
       break;
     }
 

@@ -51,6 +51,16 @@ class MetalComputeContext
     void breakEncoder();
 
     /**
+     * @brief   Zero a buffer in command-stream order (GPU-side blit fill).
+     * @details The Metal equivalent of cudaMemset on the default stream: the zero happens
+     *          after all previously encoded work and before anything encoded later. A plain
+     *          host-side memset would run before the GPU executes this step's earlier kernels.
+     * @param   [in] buffer      - Buffer to zero.
+     * @param   [in] sizeInBytes - Number of bytes to zero.
+     */
+    void fillWithZeros(MTL::Buffer* buffer, const size_t sizeInBytes);
+
+    /**
      * @brief  Commit the current command buffer.
      * @return The committed command buffer (retained by the context until the next commit),
      *         or nullptr if nothing was encoded.

@@ -35,26 +35,35 @@ def run(binary, input_file, output_file, extra_flags):
 
 
 def compare(reference_file, test_file):
-    """Compare float datasets; returns list of (name, relL2, linfRel, passed)."""
+    """Compare float datasets (recursing into groups); returns (name, relL2, linf, passed)."""
     rows = []
     with h5py.File(reference_file, "r") as fRef, h5py.File(test_file, "r") as fTest:
-        names = [n for n in fRef if isinstance(fRef[n], h5py.Dataset)]
+        names = []
+        fRef.visititems(lambda n, obj: names.append(n) if isinstance(obj, h5py.Dataset) else None)
         for name in names:
-            if name in SKIP:
+            if name.split("/")[0] in SKIP:
                 continue
             ref = np.asarray(fRef[name], dtype=np.float64)
             if name not in fTest:
-                rows.append((name, np.inf, np.inf, False))
+                rows.append((name + " MISSING", np.inf, np.inf, False))
                 continue
             test = np.asarray(fTest[name], dtype=np.float64)
             if ref.shape != test.shape:
                 rows.append((name + f" shape {ref.shape} vs {test.shape}", np.inf, np.inf, False))
                 continue
+            nanNote = ""
+            if np.isnan(ref).any():
+                nanNote += " [NaN in OMP]"
+            if np.isnan(test).any():
+                nanNote += " [NaN in Metal]"
             refNorm  = np.linalg.norm(ref)
             refScale = np.max(np.abs(ref))
             relL2 = np.linalg.norm(test - ref) / (refNorm if refNorm > 0 else 1.0)
             linf  = np.max(np.abs(test - ref)) / (refScale if refScale > 0 else 1.0)
-            rows.append((name, relL2, linf, relL2 < REL_L2_MAX and linf < LINF_MAX))
+            if False:
+                nanNote += " [both all-zero]"
+            rows.append((name + nanNote, relL2, linf,
+                         relL2 < REL_L2_MAX and linf < LINF_MAX and not nanNote))
     return rows
 
 

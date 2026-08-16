@@ -79,6 +79,19 @@ void MetalComputeContext::breakEncoder()
 //----------------------------------------------------------------------------------------------------------------------
 
 /**
+ * Zero a buffer in command-stream order via a blit fill.
+ */
+void MetalComputeContext::fillWithZeros(MTL::Buffer* buffer, const size_t sizeInBytes)
+{
+  breakEncoder();
+
+  MTL::BlitCommandEncoder* blitEncoder = commandBuffer()->blitCommandEncoder();
+  blitEncoder->fillBuffer(buffer, NS::Range(0, sizeInBytes), 0);
+  blitEncoder->endEncoding();
+}// end of fillWithZeros
+//----------------------------------------------------------------------------------------------------------------------
+
+/**
  * Commit the current command buffer.
  */
 MTL::CommandBuffer* MetalComputeContext::commit()
