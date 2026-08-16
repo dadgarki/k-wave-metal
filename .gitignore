@@ -4,3 +4,4 @@ build/
 .idea/
 tests/venv/
 tests/outputs/
+KWaveViz/KWaveViz.xcodeproj/

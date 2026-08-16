@@ -1,0 +1,77 @@
+# XcodeGen project for KWaveViz - the iPad app running the kspaceFirstOrder-Metal solver
+# on-device. Regenerate with:  cd KWaveViz && xcodegen generate
+name: KWaveViz
+options:
+  bundleIdPrefix: com.attuneneuro
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    CLANG_CXX_LANGUAGE_STANDARD: c++17
+    # Solver float semantics (proven on the darwin CPU port and the CLI build).
+    OTHER_CPLUSPLUSFLAGS: ["-fno-fast-math", "-ffp-contract=fast", "-fno-strict-aliasing"]
+    # CRITICAL: Xcode defaults MTL_FAST_MATH to YES, which reintroduces the documented
+    # absorption-NaN failure in the solver kernels.
+    MTL_FAST_MATH: "NO"
+    # Solver kernels include <KSpaceSolver/Kernels/...> relative to the solver root.
+    MTL_HEADER_SEARCH_PATHS: "$(SRCROOT)/.."
+    HEADER_SEARCH_PATHS:
+      - "$(SRCROOT)/.."
+      - "$(SRCROOT)/../third_party/metal-cpp"
+      - "$(SRCROOT)/../third_party/VkFFT/vkFFT"
+      - "/opt/homebrew/opt/hdf5/include"          # headers only; libhdf5 is NOT linked (stubs)
+    GCC_PREPROCESSOR_DEFINITIONS:
+      - "VKFFT_BACKEND=5"
+      - "KWAVE_DEFAULT_METAL_LIBRARY=1"
+    # Solver C++ is unusable at -O0; keep it optimized in every configuration.
+    GCC_OPTIMIZATION_LEVEL: 3
+    SWIFT_OBJC_BRIDGING_HEADER: KWaveViz/Bridge/KWaveViz-Bridging-Header.h
+    TARGETED_DEVICE_FAMILY: "2"
+    CODE_SIGN_STYLE: Automatic
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+
+targets:
+  KWaveViz:
+    type: application
+    platform: iOS
+    sources:
+      - path: KWaveViz
+      # ---- Solver core (explicit list: no main.cpp, no CommandLineParameters, no Hdf5/*.cpp) ----
+      - path: ../Containers/MatrixContainer.cpp
+      - path: ../Containers/MetalMatrixContainer.cpp
+      - path: ../Containers/OutputStreamContainer.cpp
+      - path: ../KSpaceSolver/KSpaceFirstOrderSolver.cpp
+      - path: ../KSpaceSolver/SolverMetalKernels.cpp
+      - path: ../KWaveCore/KWaveSession.cpp
+      - path: ../KWaveCore/Hdf5Stubs.cpp
+      - path: ../Logger/Logger.cpp
+      - path: ../MatrixClasses/BaseFloatMatrix.cpp
+      - path: ../MatrixClasses/BaseIndexMatrix.cpp
+      - path: ../MatrixClasses/ComplexMatrix.cpp
+      - path: ../MatrixClasses/FftComplexMatrix.cpp
+      - path: ../MatrixClasses/IndexMatrix.cpp
+      - path: ../MatrixClasses/RealMatrix.cpp
+      - path: ../MatrixClasses/VkFftBackend.cpp
+      - path: ../OutputStreams/BaseOutputStream.cpp
+      - path: ../OutputStreams/CuboidOutputStream.cpp
+      - path: ../OutputStreams/IndexOutputStream.cpp
+      - path: ../OutputStreams/OutputStreamsMetalKernels.cpp
+      - path: ../OutputStreams/WholeDomainOutputStream.cpp
+      - path: ../Parameters/CommandLineParameters.cpp
+      - path: ../Parameters/MetalParameters.cpp
+      - path: ../Parameters/Parameters.cpp
+      # ---- Solver kernels -> compiled into the app's default.metallib ----
+      - path: ../KSpaceSolver/Kernels/SolverKernels.metal
+      - path: ../KSpaceSolver/Kernels/OutputStreamKernels.metal
+    info:
+      path: KWaveViz/Info.plist
+      properties:
+        UILaunchScreen: {}
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSHumanReadableCopyright: "Runs the k-Wave pseudospectral ultrasound solver on-device. LGPL v3 components: kspaceFirstOrder (SC@FIT, Brno University of Technology)."

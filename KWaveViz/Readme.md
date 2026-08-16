@@ -1,0 +1,53 @@
+# KWaveViz
+
+iPad companion app for `kspaceFirstOrder-Metal`: runs the full k-Wave pseudospectral
+ultrasound solver **on-device** (any iPad with M1 or newer) and visualizes the live 3D
+pressure field — draggable orthogonal slices, translucent volume rendering, source
+placement by touch, layered medium presets, a live probe trace, and an accumulating
+peak-pressure view.
+
+## Running it
+
+```sh
+brew install xcodegen         # once
+cd KWaveViz
+xcodegen generate
+open KWaveViz.xcodeproj
+```
+
+In Xcode: select the KWaveViz target → Signing & Capabilities → choose your team, then run
+on your iPad (or an iPad Simulator — the Simulator executes Metal on the Mac GPU, so the
+whole app works there too, just slower than a real device for large grids).
+
+## First-run checklist (things worth verifying on hardware)
+
+1. **FFT plan compilation**: on a new grid size the HUD shows "Preparing FFT plans…" for a
+   few seconds (VkFFT generates and compiles Metal shaders at runtime — the one
+   runtime-codegen dependency). Same-size restarts skip this.
+2. **Steps/s**: expect several hundred steps/s at 64³ and tens at 160–192³ on an M-series
+   iPad; the batch size auto-tunes so the field refreshes ~10×/s regardless.
+3. **Physics sanity**: pick the "Transcranial" preset with a tone-burst source — the wave
+   should visibly refract and attenuate at the skull layer; the peak-pressure view (toggle
+   in Display) accumulates the focus.
+4. Thermal: sustained runs on a fanless iPad will throttle; the HUD shows a warning and
+   the app backs off its batch cadence automatically.
+
+## Interaction model
+
+- **1-finger drag** orbits, **pinch** zooms (turntable camera).
+- Dragging near a **source marker** (gold) picks it up and moves it in the camera-facing
+  plane; the simulation re-runs automatically 300 ms after you stop editing.
+- **Probe mode** (toolbar): tap a slice plane to place the probe (green); a live
+  pressure-vs-time chart appears (sampled once per batch — the caption says so).
+- Slices, gain/gamma/density, colormap behavior, medium layers and source parameters live
+  in the sidebar. Everything persists across launches.
+
+## Architecture (one paragraph)
+
+The solver C++ sources compile directly into the app (no HDF5 — `KWaveCore/Hdf5Stubs.cpp`
+replaces the file layer; the `.metal` kernels compile into the app's default library). A
+dedicated simulation thread owns a `KWaveSession` (via the ObjC++ `KWSessionBridge`, the
+only Swift↔C++ crossing) and steps it in auto-tuned batches; after each batch the
+`FieldPresenter` snapshots the shared pressure buffer into double-buffered r32f 3D textures
+that the `MTKView` raymarcher reads — the renderer never touches live solver memory.
+`MTL_FAST_MATH=NO` is load-bearing (see project.yml).
