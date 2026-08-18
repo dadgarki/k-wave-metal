@@ -14,11 +14,28 @@ struct SidebarView: View {
                 Picker("Grid", selection: $store.config.gridSize) {
                     ForEach([64, 96, 128, 160, 192], id: \.self) { Text("\($0)³").tag($0) }
                 }
-                LabeledContent("dt") {
-                    Text("\(store.config.dt * 1e9, format: .number.precision(.fractionLength(1))) ns")
+                // dx: log slider, 20 um .. 500 um.
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("dx")
+                        Spacer()
+                        Text("\(store.config.dx * 1e6, format: .number.precision(.fractionLength(0))) µm   (domain \(Double(store.config.gridSize) * store.config.dx * 1e3, format: .number.precision(.fractionLength(1))) mm)")
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: Binding(get: { log10(store.config.dx) },
+                                          set: { store.config.dx = pow(10, $0) }),
+                           in: log10(2e-5)...log10(5e-4))
                 }
-                LabeledContent("dx") {
-                    Text("\(store.config.dx * 1e3, format: .number.precision(.fractionLength(2))) mm")
+                // dt is set through the CFL number so the scheme stays stable for any
+                // dx / sound-speed combination (dt = CFL * dx / c_max).
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("CFL (sets dt)")
+                        Spacer()
+                        Text("\(store.config.cfl, format: .number.precision(.fractionLength(2)))   →  dt \(store.config.dt * 1e9, format: .number.precision(.fractionLength(2))) ns")
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $store.config.cfl, in: 0.05...0.5)
                 }
             }
 
