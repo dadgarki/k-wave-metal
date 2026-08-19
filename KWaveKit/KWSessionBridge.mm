@@ -1,8 +1,9 @@
 //
 //  KWSessionBridge.mm
-//  The only app-side translation unit that includes solver C++ headers. metal-cpp objects
-//  are toll-free bridged ObjC objects, so buffer/device handoff is a __bridge cast with no
-//  ownership transfer (the session retains everything it vends).
+//  The only ObjC++ translation unit in the KWaveKit package: everything Swift-facing goes
+//  through the pure-ObjC KWSessionBridge.h in include/. metal-cpp objects are toll-free
+//  bridged ObjC objects, so buffer/device handoff is a __bridge cast with no ownership
+//  transfer (the session retains everything it vends).
 //
 //  Must NOT define NS/MTL/CA_PRIVATE_IMPLEMENTATION - VkFftBackend.cpp owns that.
 //

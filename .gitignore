@@ -5,3 +5,5 @@ build/
 tests/venv/
 tests/outputs/
 KWaveViz/KWaveViz.xcodeproj/
+.build/
+.swiftpm/
