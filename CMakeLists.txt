@@ -75,6 +75,16 @@ add_custom_command(
   COMMENT "Embedding kspaceKernels.metallib")
 set_source_files_properties(${METALLIB_C} PROPERTIES LANGUAGE CXX)
 
+# Keep the committed MSL-source embedding (used by the SwiftPM package's runtime compile,
+# see Package.swift) in sync whenever the kernels or shared headers change.
+set(EMBEDDED_MSL ${CMAKE_SOURCE_DIR}/KSpaceSolver/Kernels/EmbeddedKernelSource.inc)
+add_custom_command(
+  OUTPUT  ${EMBEDDED_MSL}
+  COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/embed_kernel_source.py
+  DEPENDS ${METAL_SOURCES} ${METAL_SHARED_HEADERS} ${CMAKE_SOURCE_DIR}/tools/embed_kernel_source.py
+  COMMENT "Regenerating EmbeddedKernelSource.inc (SwiftPM runtime compile)")
+add_custom_target(embed-msl-source ALL DEPENDS ${EMBEDDED_MSL})
+
 # ----------------------------------------------- Core object library ------------------------------------------------
 
 add_library(kwave_core OBJECT
