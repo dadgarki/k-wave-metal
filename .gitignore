@@ -7,3 +7,4 @@ tests/outputs/
 KWaveViz/KWaveViz.xcodeproj/
 .build/
 .swiftpm/
+.cache/
