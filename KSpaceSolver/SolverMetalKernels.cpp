@@ -402,6 +402,10 @@ MTL::ComputePipelineState* SolverMetalKernels::pso(const KernelId kernelId)
   MTL::ComputePipelineState*& cached = mPsos[size_t(kernelId)];
   if (cached) return cached;
 
+  // Pool scoped to the specialization: function/pipeline creation autoreleases framework
+  // temporaries that must drain before the MTL::Function released below goes away.
+  ScopedAutoreleasePool pool;
+
   MTL::FunctionConstantValues* constants = MTL::FunctionConstantValues::alloc()->init();
   constants->setConstantValue(&mIsSim3D,             MTL::DataTypeBool, NS::UInteger(0));
   constants->setConstantValue(&mRho0ScalarFlag,      MTL::DataTypeBool, NS::UInteger(1));

@@ -51,6 +51,9 @@ namespace
     auto cached = sPipelines.find({samplerId, reduceOp});
     if (cached != sPipelines.end()) return cached->second;
 
+    // Pool scoped to the specialization - see SolverMetalKernels::pso.
+    ScopedAutoreleasePool pool;
+
     MetalParameters& metalParams = Parameters::getInstance().getMetalParameters();
 
     MTL::FunctionConstantValues* constants = MTL::FunctionConstantValues::alloc()->init();

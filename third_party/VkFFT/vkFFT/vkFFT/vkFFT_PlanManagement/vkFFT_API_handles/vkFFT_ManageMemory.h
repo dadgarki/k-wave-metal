@@ -177,6 +177,11 @@ static inline VkFFTResult VkFFT_TransferDataFromCPU(VkFFTApplication* app, void*
 	MTL::CommandBuffer* copyCommandBuffer = app->configuration.queue->commandBuffer();
 	if (copyCommandBuffer == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 	MTL::BlitCommandEncoder* blitCommandEncoder = copyCommandBuffer->blitCommandEncoder();
+	// [kspaceFirstOrder-Metal patch] retain: factory returns are autoreleased, and this
+	// function releases them below - without the retain that over-releases and crashes
+	// when an enclosing autorelease pool drains.
+	copyCommandBuffer->retain();
+	blitCommandEncoder->retain();
 	if (blitCommandEncoder == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 	MTL::Buffer* buffer = ((MTL::Buffer**)input_buffer)[0];
 	blitCommandEncoder->copyFromBuffer((MTL::Buffer*)stagingBuffer, 0, (MTL::Buffer*)buffer, 0, transferSize);
@@ -301,6 +306,11 @@ static inline VkFFTResult VkFFT_TransferDataToCPU(VkFFTApplication* app, void* c
 	MTL::CommandBuffer* copyCommandBuffer = app->configuration.queue->commandBuffer();
 	if (copyCommandBuffer == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 	MTL::BlitCommandEncoder* blitCommandEncoder = copyCommandBuffer->blitCommandEncoder();
+	// [kspaceFirstOrder-Metal patch] retain: factory returns are autoreleased, and this
+	// function releases them below - without the retain that over-releases and crashes
+	// when an enclosing autorelease pool drains.
+	copyCommandBuffer->retain();
+	blitCommandEncoder->retain();
 	if (blitCommandEncoder == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 	MTL::Buffer* buffer = ((MTL::Buffer**)output_buffer)[0];
 	blitCommandEncoder->copyFromBuffer((MTL::Buffer*)buffer, 0, (MTL::Buffer*)stagingBuffer, 0, transferSize);

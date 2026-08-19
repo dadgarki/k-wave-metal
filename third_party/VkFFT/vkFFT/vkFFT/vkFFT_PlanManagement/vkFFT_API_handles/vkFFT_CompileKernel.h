@@ -943,15 +943,24 @@ static inline VkFFTResult VkFFT_CompileKernel(VkFFTApplication* app, VkFFTAxis* 
 		size_t codelen = strlen(code0);
 		MTL::CompileOptions* compileOptions = MTL::CompileOptions::alloc();
 		compileOptions->setFastMathEnabled(true);
-		NS::String* str = NS::String::string(code0, NS::UTF8StringEncoding);
+		// [kspaceFirstOrder-Metal patch] alloc/init instead of the autoreleased string() -
+		// this function calls str->release() below, which over-releases an autoreleased
+		// object and crashes when an enclosing autorelease pool drains.
+		NS::String* str = NS::String::alloc()->init(code0, NS::UTF8StringEncoding);
+		// [kspaceFirstOrder-Metal patch] scope a pool around the compile: newLibrary
+		// autoreleases compiler-cache strings that must drain while the library is still
+		// alive, or releasing the library later over-releases them (crash at pool drain).
+		NS::AutoreleasePool* compilePool = NS::AutoreleasePool::alloc()->init();
 		axis->library = app->configuration.device->newLibrary(str, compileOptions, &error);
 		if (error) {
 			printf("%s\n%s\n", error->debugDescription()->cString(NS::ASCIIStringEncoding), error->localizedDescription()->cString(NS::ASCIIStringEncoding));
 			free(code0);
 			code0 = 0;
 			deleteVkFFT(app);
+			compilePool->release();
 			return VKFFT_ERROR_FAILED_TO_COMPILE_PROGRAM;
 		}
+		compilePool->release();
 		compileOptions->release();
 		if (app->configuration.saveApplicationToString) {
 
@@ -959,7 +968,8 @@ static inline VkFFTResult VkFFT_CompileKernel(VkFFTApplication* app, VkFFTAxis* 
 		str->release();
 	}
 	//const char function_name[20] = "VkFFT_main_R2C";
-	NS::String* str = NS::String::string(axis->VkFFTFunctionName, NS::UTF8StringEncoding);
+	// [kspaceFirstOrder-Metal patch] alloc/init - see the note above.
+	NS::String* str = NS::String::alloc()->init(axis->VkFFTFunctionName, NS::UTF8StringEncoding);
 	MTL::Function* function = axis->library->newFunction(str);
 	axis->pipeline = app->configuration.device->newComputePipelineState(function, &error);
 	function->release();

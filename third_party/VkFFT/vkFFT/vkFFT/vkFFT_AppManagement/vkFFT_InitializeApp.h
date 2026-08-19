@@ -917,11 +917,18 @@ static inline VkFFTResult setConfigurationVkFFT(VkFFTApplication* app, VkFFTConf
 
 	NS::Error* error;
 	MTL::CompileOptions* compileOptions = MTL::CompileOptions::alloc();
-	NS::String* str_code = NS::String::string(dummy_kernel, NS::UTF8StringEncoding);
+	// [kspaceFirstOrder-Metal patch] Own the strings (alloc/init instead of the autoreleased
+	// string()) so the explicit releases below are balanced, and scope an autorelease pool
+	// around the shader compile: newLibrary autoreleases compiler-cache strings that must
+	// drain BEFORE dummy_library->release() deallocs the library, or the deferred drain
+	// over-releases them and crashes.
+	NS::AutoreleasePool* dummyCompilePool = NS::AutoreleasePool::alloc()->init();
+	NS::String* str_code = NS::String::alloc()->init(dummy_kernel, NS::UTF8StringEncoding);
 	MTL::Library* dummy_library = app->configuration.device->newLibrary(str_code, compileOptions, &error);
-	NS::String* str_name = NS::String::string(function_name, NS::UTF8StringEncoding);
+	NS::String* str_name = NS::String::alloc()->init(function_name, NS::UTF8StringEncoding);
 	MTL::Function* function = dummy_library->newFunction(str_name);
 	MTL::ComputePipelineState* dummy_state = app->configuration.device->newComputePipelineState(function, &error);
+	dummyCompilePool->release();
 
 	MTL::Size size = app->configuration.device->maxThreadsPerThreadgroup();
 	app->configuration.maxThreadsNum = dummy_state->maxTotalThreadsPerThreadgroup();

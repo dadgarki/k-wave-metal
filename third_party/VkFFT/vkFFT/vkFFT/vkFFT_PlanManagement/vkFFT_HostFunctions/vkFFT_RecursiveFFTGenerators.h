@@ -524,6 +524,11 @@ static inline VkFFTResult VkFFTGeneratePhaseVectors(VkFFTApplication* app, VkFFT
 			MTL::CommandBuffer* commandBuffer = app->configuration.queue->commandBuffer();
 			if (commandBuffer == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 			MTL::ComputeCommandEncoder* commandEncoder = commandBuffer->computeCommandEncoder();
+			// [kspaceFirstOrder-Metal patch] retain: factory returns are autoreleased, and this
+			// function releases them below - without the retain that over-releases and crashes
+			// when an enclosing autorelease pool drains.
+			commandBuffer->retain();
+			commandEncoder->retain();
 			if (commandEncoder == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 
 			launchParams.commandBuffer = commandBuffer;
@@ -932,6 +937,11 @@ static inline VkFFTResult VkFFTGeneratePhaseVectors(VkFFTApplication* app, VkFFT
 			MTL::CommandBuffer* commandBuffer = app->configuration.queue->commandBuffer();
 			if (commandBuffer == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 			MTL::ComputeCommandEncoder* commandEncoder = commandBuffer->computeCommandEncoder();
+			// [kspaceFirstOrder-Metal patch] retain: factory returns are autoreleased, and this
+			// function releases them below - without the retain that over-releases and crashes
+			// when an enclosing autorelease pool drains.
+			commandBuffer->retain();
+			commandEncoder->retain();
 			if (commandEncoder == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 
 			launchParams.commandBuffer = commandBuffer;
@@ -953,6 +963,11 @@ static inline VkFFTResult VkFFTGeneratePhaseVectors(VkFFTApplication* app, VkFFT
 			MTL::CommandBuffer* commandBuffer = app->configuration.queue->commandBuffer();
 			if (commandBuffer == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 			MTL::ComputeCommandEncoder* commandEncoder = commandBuffer->computeCommandEncoder();
+			// [kspaceFirstOrder-Metal patch] retain: factory returns are autoreleased, and this
+			// function releases them below - without the retain that over-releases and crashes
+			// when an enclosing autorelease pool drains.
+			commandBuffer->retain();
+			commandEncoder->retain();
 			if (commandEncoder == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 
 			launchParams.commandBuffer = commandBuffer;
@@ -1344,6 +1359,11 @@ static inline VkFFTResult VkFFTGenerateRaderFFTKernel(VkFFTApplication* app, VkF
 				MTL::CommandBuffer* commandBuffer = app->configuration.queue->commandBuffer();
 				if (commandBuffer == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 				MTL::ComputeCommandEncoder* commandEncoder = commandBuffer->computeCommandEncoder();
+				// [kspaceFirstOrder-Metal patch] retain: factory returns are autoreleased, and this
+				// function releases them below - without the retain that over-releases and crashes
+				// when an enclosing autorelease pool drains.
+				commandBuffer->retain();
+				commandEncoder->retain();
 				if (commandEncoder == 0) return VKFFT_ERROR_FAILED_TO_CREATE_COMMAND_LIST;
 
 				launchParams.commandBuffer = commandBuffer;
