@@ -5,6 +5,7 @@
 //
 
 import Foundation
+import KWaveKit
 import simd
 
 /// One horizontal (z-stacked) medium layer.

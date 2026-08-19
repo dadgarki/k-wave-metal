@@ -1,7 +1,7 @@
 //
 //  KWaveViz-Bridging-Header.h
-//  Only pure-ObjC headers may appear here; any C++ include breaks every Swift compile.
+//  Renderer-only interop. The solver bridge (KWSessionBridge) now comes from the KWaveKit
+//  Swift package - Swift files `import KWaveKit` instead.
 //
 
-#import "KWSessionBridge.h"
 #import "../Renderer/ShaderTypes.h"

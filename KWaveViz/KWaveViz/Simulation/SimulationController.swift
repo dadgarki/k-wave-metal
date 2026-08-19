@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import KWaveKit
 import Metal
 
 struct SimStats {

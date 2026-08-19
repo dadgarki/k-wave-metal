@@ -50,10 +50,13 @@ there, so the Simulator is useful for UI work; the app detects the condition and
 
 ## Architecture (one paragraph)
 
-The solver C++ sources compile directly into the app (no HDF5 — `KWaveCore/Hdf5Stubs.cpp`
-replaces the file layer; the `.metal` kernels compile into the app's default library). A
-dedicated simulation thread owns a `KWaveSession` (via the ObjC++ `KWSessionBridge`, the
-only Swift↔C++ crossing) and steps it in auto-tuned batches; after each batch the
+The solver comes from the **KWaveKit Swift package** at the repo root (`packages:` in
+project.yml → `import KWaveKit`); the app itself is pure Swift plus its renderer shaders.
+KWaveKit compiles the solver C++ with no HDF5 (`KWaveCore/Hdf5Stubs.cpp` + header shim) and
+compiles the solver's Metal kernels **at runtime** from embedded MSL source with fast math
+off — SwiftPM cannot pin Metal compiler flags, and fast math NaNs the absorption terms —
+so the first launch spends a few extra seconds in the Metal compiler alongside the VkFFT
+plan build. A dedicated simulation thread owns a `KWSessionBridge` (the package's only
+Swift↔C++ crossing) and steps it in auto-tuned batches; after each batch the
 `FieldPresenter` snapshots the shared pressure buffer into double-buffered r32f 3D textures
 that the `MTKView` raymarcher reads — the renderer never touches live solver memory.
-`MTL_FAST_MATH=NO` is load-bearing (see project.yml).
