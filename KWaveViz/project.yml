@@ -1,10 +1,11 @@
-# XcodeGen project for KWaveViz - the iPad app running the kspaceFirstOrder-Metal solver
-# on-device. Regenerate with:  cd KWaveViz && xcodegen generate
+# XcodeGen project for KWaveViz - the iPad and Mac app running the kspaceFirstOrder-Metal
+# solver on-device. Regenerate with:  cd KWaveViz && xcodegen generate
 name: KWaveViz
 options:
   bundleIdPrefix: com.attuneneuro
   deploymentTarget:
     iOS: "17.0"
+    macOS: "14.0"
   createIntermediateGroups: true
 
 # The solver (and its ObjC bridge) come from the KWaveKit Swift package at the repo root;
@@ -16,23 +17,29 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    # Applies only to the app's own renderer shaders now - the solver kernels are compiled
-    # at runtime by KWaveKit with fast math off (see Package.swift).
+    # Applies only to the app's own renderer shaders - the solver kernels are compiled at
+    # runtime by KWaveKit with fast math off (see Package.swift).
     MTL_FAST_MATH: "NO"
     SWIFT_OBJC_BRIDGING_HEADER: KWaveViz/Bridge/KWaveViz-Bridging-Header.h
-    TARGETED_DEVICE_FAMILY: "2"
     CODE_SIGN_STYLE: Automatic
-    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
 
-targets:
-  KWaveViz:
+# Both platforms build the identical Swift sources; only packaging differs.
+targetTemplates:
+  App:
     type: application
-    platform: iOS
     sources:
       - path: KWaveViz
     dependencies:
       - package: KWaveKit
         product: KWaveKit
+
+targets:
+  KWaveViz:
+    templates: [App]
+    platform: iOS
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "2"          # iPad only
     info:
       path: KWaveViz/Info.plist
       properties:
@@ -41,4 +48,17 @@ targets:
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        NSHumanReadableCopyright: "Runs the k-Wave pseudospectral ultrasound solver on-device. LGPL v3 components: kspaceFirstOrder (SC@FIT, Brno University of Technology)."
+
+  KWaveViz-macOS:
+    templates: [App]
+    platform: macOS
+    settings:
+      base:
+        PRODUCT_NAME: KWaveViz                # ship "KWaveViz.app", not "KWaveViz-macOS.app"
+    info:
+      path: KWaveViz/Info-macOS.plist
+      properties:
+        NSHighResolutionCapable: true
+        LSApplicationCategoryType: public.app-category.education
         NSHumanReadableCopyright: "Runs the k-Wave pseudospectral ultrasound solver on-device. LGPL v3 components: kspaceFirstOrder (SC@FIT, Brno University of Technology)."

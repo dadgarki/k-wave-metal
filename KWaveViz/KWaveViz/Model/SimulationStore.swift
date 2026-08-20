@@ -56,6 +56,12 @@ final class SimulationStore {
         controller.setRunning(isRunning)
     }
 
+    /// Flush pending config edits without touching the run state (macOS, where the
+    /// simulation keeps going while the app is in the background).
+    func persist() {
+        ConfigStore.save(config)
+    }
+
     private func configChanged(oldValue: SimConfig) {
         ConfigStore.saveDebounced(config)
         guard oldValue.physicsKey != config.physicsKey else { return }

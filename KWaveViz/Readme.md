@@ -1,10 +1,13 @@
 # KWaveViz
 
-iPad companion app for `kspaceFirstOrder-Metal`: runs the full k-Wave pseudospectral
-ultrasound solver **on-device** (any iPad with M1 or newer) and visualizes the live 3D
-pressure field — draggable orthogonal slices, translucent volume rendering, source
-placement by touch, layered medium presets, a live probe trace, and an accumulating
-peak-pressure view.
+Companion app for `kspaceFirstOrder-Metal`, for **iPad and Mac**: runs the full k-Wave
+pseudospectral ultrasound solver **on-device** (any iPad with M1 or newer, any Apple Silicon
+Mac) and visualizes the live 3D pressure field — draggable orthogonal slices, translucent
+volume rendering, interactive source placement, layered medium presets, a live probe trace,
+and an accumulating peak-pressure view.
+
+Both platforms build the same Swift sources from one xcodegen project; only the input layer,
+the app lifecycle and packaging differ.
 
 ## Running it
 
@@ -15,21 +18,29 @@ xcodegen generate
 open KWaveViz.xcodeproj
 ```
 
-In Xcode: select the KWaveViz target → Signing & Capabilities → choose your team, then run
-on your iPad.
+In Xcode pick the scheme and run:
 
-**The Simulator runs the UI but cannot run the solver.** The Simulator's Metal layer caps
-shaders at 31 buffer bindings and flattens argument buffers, counting each of the solver's
-66 matrix pointers as a separate binding — every solver pipeline is rejected with "only 31
-buffers are supported in the simulator". VkFFT plan compilation and the renderer do work
-there, so the Simulator is useful for UI work; the app detects the condition and shows
-"Simulation failed" instead of stepping. Physics requires a physical iPad (M1 or newer).
+| Scheme | Runs on |
+|---|---|
+| `KWaveViz` | iPad (select your team under Signing & Capabilities first) |
+| `KWaveViz-macOS` | this Mac — no signing setup needed for a local run |
+
+The Mac target is the quickest way to exercise the solver and the renderer, since it needs
+no device, no provisioning and no deploy step. Expect roughly 460 steps/s at 128³ on an
+M3 Max.
+
+**The iOS Simulator runs the UI but cannot run the solver.** Its Metal layer caps shaders at
+31 buffer bindings and flattens argument buffers, counting each of the solver's 66 matrix
+pointers as a separate binding — every solver pipeline is rejected with "only 31 buffers are
+supported in the simulator". VkFFT plan compilation and the renderer do work there, so the
+Simulator is useful for UI work; the app detects the condition and shows "Simulation failed"
+instead of stepping. Run the Mac target instead when you want real physics without an iPad.
 
 ## First-run checklist (things worth verifying on hardware)
 
 1. **FFT plan compilation**: on a new grid size the HUD shows "Preparing FFT plans…" for a
-   few seconds (VkFFT generates and compiles Metal shaders at runtime — the one
-   runtime-codegen dependency). Same-size restarts skip this.
+   few seconds (VkFFT generates and compiles Metal shaders at runtime, and KWaveKit compiles
+   the solver kernels from source on first use). Same-size restarts skip the plan build.
 2. **Steps/s**: expect several hundred steps/s at 64³ and tens at 160–192³ on an M-series
    iPad; the batch size auto-tunes so the field refreshes ~10×/s regardless.
 3. **Physics sanity**: pick the "Transcranial" preset with a tone-burst source — the wave
@@ -40,13 +51,31 @@ there, so the Simulator is useful for UI work; the app detects the condition and
 
 ## Interaction model
 
-- **1-finger drag** orbits, **pinch** zooms (turntable camera).
+| | iPad | Mac |
+|---|---|---|
+| Orbit | 1-finger drag | drag with the mouse or trackpad |
+| Zoom | pinch | trackpad pinch, or scroll wheel |
+| Move a source | drag from the gold marker | drag from the gold marker |
+| Place the probe | tap a slice in Probe mode | click a slice in Probe mode |
+
 - Dragging near a **source marker** (gold) picks it up and moves it in the camera-facing
   plane; the simulation re-runs automatically 300 ms after you stop editing.
-- **Probe mode** (toolbar): tap a slice plane to place the probe (green); a live
-  pressure-vs-time chart appears (sampled once per batch — the caption says so).
+- **Probe mode** (toolbar) places the probe (green) on the nearest enabled slice plane; a
+  live pressure-vs-time chart appears (sampled once per batch — the caption says so).
 - Slices, gain/gamma/density, colormap behavior, medium layers and source parameters live
-  in the sidebar. Everything persists across launches.
+  in the sidebar. Everything persists across launches, in
+  `Application Support/KWaveViz/config.json`.
+
+## Platform differences
+
+- **Lifecycle**: iOS pauses the simulation whenever the app leaves the foreground (Metal
+  work in the background terminates the app). A Mac keeps simulating when the app is not
+  frontmost and only flushes the config, so long runs survive a window switch.
+- **Idle sleep**: iOS disables the idle timer while running; macOS holds a
+  `ProcessInfo.beginActivity` assertion instead.
+- **Coordinates**: all picking math uses top-left-origin view coordinates (the UIKit
+  convention). The AppKit handlers flip incoming points and pan translations for the
+  (unflipped) `MTKView`, so `MetalView`'s shared code is platform-agnostic.
 
 ## Architecture (one paragraph)
 

@@ -34,7 +34,7 @@ struct ContentView: View {
                 }
             }
             .toolbar {
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .primaryAction) {
                     Picker("Mode", selection: $mode) {
                         ForEach(InteractionMode.allCases, id: \.self) { Text($0.rawValue) }
                     }
